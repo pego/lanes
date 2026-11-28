@@ -119,8 +119,13 @@ struct MenuPanel: View {
             VStack(spacing: 0) {
                 ForEach(groups, id: \.provider.id) { group in
                     if groups.count > 1 {
-                        SectionLabel(group.provider.name)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 5) {
+                            Image(nsImage: group.provider.icon)
+                                .resizable().interpolation(.high)
+                                .frame(width: 14, height: 14)
+                            SectionLabel(group.provider.name)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 12)
                             .padding(.top, group.provider.id == groups[0].provider.id ? 2 : 10)
                             .padding(.bottom, 2)
@@ -285,7 +290,7 @@ struct RoomiestCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            TintedClaudeIcon(color: profile.color, size: 34, provider: profile.provider)
+            AppBadge(profile: profile, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(appName.map { "MOST ROOM · \($0.uppercased())" } ?? "MOST ROOM")
                     .font(.system(size: 9, weight: .bold))
@@ -318,7 +323,8 @@ struct RoomiestCard: View {
     }
 }
 
-// One profile in the panel: its lane stripe, name, state and both meters.
+// One profile in the panel: its lane stripe, its app's badge, name, state and
+// its meters.
 // Click to launch or focus it; right-click for the rest.
 struct PanelLane: View {
     let profile: Profile
@@ -337,7 +343,8 @@ struct PanelLane: View {
             HStack(alignment: .top, spacing: 10) {
                 LaneStripe(tint: tint, lit: running, width: 3.5)
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
+                        AppBadge(profile: profile, size: 22)
                         Text(profile.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                         Spacer(minLength: 4)
                         if hovering {
@@ -372,9 +379,9 @@ struct PanelLane: View {
                             setColor(c.name)
                         } label: {
                             if c.name == profile.colorName {
-                                Label(c.name.capitalized, systemImage: "checkmark")
+                                Label(c.label, systemImage: "checkmark")
                             } else {
-                                Text(c.name.capitalized)
+                                Text(c.label)
                             }
                         }
                     }

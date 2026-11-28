@@ -1048,6 +1048,12 @@ enum UnitTests {
             }
         }
 
+        test("Widget badges: one file per app and color, the Default lane's own") {
+            equal(UsageSnapshot.badgeName(provider: "chatgpt", color: "blue", isDefault: false), "chatgpt-blue.png")
+            equal(UsageSnapshot.badgeName(provider: "claude", color: "orange", isDefault: false), "claude-orange.png")
+            equal(UsageSnapshot.badgeName(provider: "claude", color: "orange", isDefault: true), "claude-default.png")
+        }
+
         test("Icons: the plate takes the lane color exactly, the glyph keeps its own") {
             // A stand-in icon: a plate in Claude's color with a white glyph
             // square in the middle, and one in ChatGPT's (white, dark glyph).

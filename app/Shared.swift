@@ -248,6 +248,12 @@ struct UsageSnapshot: Codable {
     }
     static var path: String { directory + "/usage.json" }
 
+    // A lane's app badge, which the app writes into badges/ for the widget:
+    // "chatgpt-blue.png", and the app's own icon for the Default lane.
+    static func badgeName(provider: String, color: String, isDefault: Bool) -> String {
+        isDefault ? "\(provider)-default.png" : "\(provider)-\(color).png"
+    }
+
     static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601

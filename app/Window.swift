@@ -256,7 +256,7 @@ struct LaneRow<Detail: View>: View {
                     .font(.system(size: 22, weight: .heavy, design: .rounded).monospacedDigit())
                     .foregroundStyle(tint.opacity(running ? 1 : 0.55))
                     .frame(width: 34, alignment: .leading)
-                TintedClaudeIcon(color: profile.color, size: 42, provider: profile.provider)
+                AppBadge(profile: profile, size: 42)
                 identity
                     .frame(width: 168, alignment: .leading)
                 UsagePair(usage: usage, tint: tint, provider: profile.provider, signIn: launch, retry: retry)
@@ -416,7 +416,7 @@ struct LaneDetail: View {
                             .help("Reveal in Finder")
                     }
                 }
-                fact(profile.provider.name) {
+                fact(profile.provider.name, badge: true) {
                     Text(version.map { "Version \($0)" }
                          ?? (profile.isDefault ? "Not installed" : "Set up on first launch"))
                 }
@@ -490,9 +490,12 @@ struct LaneDetail: View {
         }
     }
 
-    private func fact<V: View>(_ title: String, @ViewBuilder value: () -> V) -> some View {
+    private func fact<V: View>(_ title: String, badge: Bool = false, @ViewBuilder value: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            SectionLabel(title)
+            HStack(spacing: 5) {
+                if badge { AppBadge(profile: profile, size: 14) }
+                SectionLabel(title)
+            }
             value().font(.callout)
         }
     }
@@ -666,7 +669,7 @@ struct NewLaneRow: View {
                 .frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("New profile").font(.system(size: 15, weight: .semibold))
-                    Text("Another Claude with its own login, chats and Dock color")
+                    Text("Another account in its own lane: its own login, chats and color")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -854,7 +857,7 @@ struct ColorSwatches: View {
                         .padding(-3))
                 }
                 .buttonStyle(.plain)
-                .help(c.name.capitalized)
+                .help(c.label)
             }
         }
         .padding(3)
