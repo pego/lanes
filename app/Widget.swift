@@ -35,16 +35,6 @@ extension UsageSnapshot {
     ])
 }
 
-// lanes://launch?profile=<name> launches or focuses that profile;
-// lanes://open pops the menu bar panel. Handled by the app.
-func launchURL(_ name: String) -> URL {
-    var c = URLComponents()
-    c.scheme = "lanes"
-    c.host = "launch"
-    c.queryItems = [URLQueryItem(name: "profile", value: name)]
-    return c.url!
-}
-
 struct UsageWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: UsageEntry
@@ -86,7 +76,7 @@ struct UsageWidgetView: View {
                 if family == .systemSmall {
                     SmallRow(p: p)
                 } else {
-                    Link(destination: launchURL(p.name)) { WideRow(p: p, showResets: family != .systemMedium || rows.count <= 2) }
+                    Link(destination: p.launchURL) { WideRow(p: p, showResets: family != .systemMedium || rows.count <= 2) }
                 }
             }
             Spacer(minLength: 0)

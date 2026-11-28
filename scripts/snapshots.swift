@@ -34,7 +34,7 @@ enum Snapshots {
                                    size: nil, appearance: appearance)
                 write(framed(panel, radius: 14, trafficLights: false, dark: dark), to: "\(out)/menu-\(suffix).png")
 
-                let sheet = render(AddSheet(existing: store.profiles.map(\.name), routesLinks: true,
+                let sheet = render(AddSheet(existing: store.profiles, routesLinks: true,
                                             initialColor: "pink", initialName: "client acme") { _, _, _ in }
                                     .background(Color(nsColor: .windowBackgroundColor)),
                                    size: nil, appearance: appearance)
@@ -42,9 +42,10 @@ enum Snapshots {
 
                 write(menuBarStrip(store: store, dark: dark), to: "\(out)/menubar-\(suffix).png")
 
-                // The same, with two ChatGPT lanes next to the Claude ones.
+                // The same, with two ChatGPT lanes next to the Claude ones,
+                // one of them a second "Work".
                 let both = bothStore()
-                let bothWindow = render(LanesWindow(store: both, expanded: "Research"),
+                let bothWindow = render(LanesWindow(store: both, expanded: "Work (ChatGPT)"),
                                         size: CGSize(width: 860, height: 990), appearance: appearance)
                 write(framed(bothWindow, radius: 12, trafficLights: true, dark: dark), to: "\(out)/window-both-\(suffix).png")
                 let bothPanel = render(MenuPanel(store: both).background(panelBackground(dark)),
@@ -90,25 +91,26 @@ enum Snapshots {
     }
 
     // The sample store plus a ChatGPT Plus lane (5 hours and a week) and a
-    // Free one (30 days), for the images that show both apps.
+    // Free one (30 days), for the images that show both apps. The Plus one
+    // is the same person's Work account in the other app: the same name and
+    // color, in its own folder (see "names" in bin/lanes).
     @MainActor static func bothStore() -> ProfileStore {
         let s = sampleStore()
         let now = Date()
         let dir = NSHomeDirectory() + "/Library/Application Support/Lanes/profiles/"
         s.profiles += [
-            // Work's color: the same person's account, in the other app.
-            Profile(name: "Research", dataDir: dir + "Research", colorName: "blue", providerID: "chatgpt"),
+            Profile(name: "Work", dataDir: dir + "Work (ChatGPT)", colorName: "blue", providerID: "chatgpt"),
             Profile(name: "Side Project", dataDir: dir + "Side Project", colorName: "pink", providerID: "chatgpt"),
         ]
-        s.running.insert("Research")
-        s.usage["Research"] = Usage(limits: [
+        s.running.insert("Work (ChatGPT)")
+        s.usage["Work (ChatGPT)"] = Usage(limits: [
             UsageLimit(key: "primary", label: "5 hours", used: 18, reset: now + 2 * 3600 + 20 * 60, window: 18000),
             UsageLimit(key: "secondary", label: "Week", used: 33, reset: now + 4 * 86400 + 3 * 3600, window: UsageLimit.week),
         ])
         s.usage["Side Project"] = Usage(limits: [
             UsageLimit(key: "primary", label: "30 days", used: 40, reset: now + 10 * 86400, window: 30 * 86400),
         ])
-        s.history["Research"] = history(peak: 45, weekNow: 33, seed: 4)
+        s.history["Work (ChatGPT)"] = history(peak: 45, weekNow: 33, seed: 4)
             .map { UsageSample(t: $0.t, h: $0.h, w: $0.w, hWindow: 18000, wWindow: UsageLimit.week) }
         return s
     }
@@ -254,8 +256,8 @@ enum Snapshots {
     // A few lanes' tiles in the Dock: their apps' icons on plates in their
     // colors, as the helper draws them, with the running dots.
     @MainActor static func dockStrip(_ store: ProfileStore) -> NSBitmapImageRep {
-        let names = ["Work", "Research", "Studio", "Side Project"]
-        let tiles = names.compactMap { n in store.profiles.first { $0.name == n } }
+        let ids = ["Work", "Work (ChatGPT)", "Studio", "Side Project"]
+        let tiles = ids.compactMap { id in store.profiles.first { $0.id == id } }
         let scale: CGFloat = 2, icon: CGFloat = 56, gap: CGFloat = 12, padX: CGFloat = 14
         let width = padX * 2 + CGFloat(tiles.count) * icon + CGFloat(tiles.count - 1) * gap, height: CGFloat = 80
         let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width * scale), pixelsHigh: Int(height * scale),

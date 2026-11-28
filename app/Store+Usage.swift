@@ -130,13 +130,15 @@ extension ProfileStore {
         writeBadges()
 
         // Stale numbers are a repeat of an older reading, not a new one.
+        // History goes by profile id (its folder), like everything else.
         var h = history
-        for e in entries where e.error == nil && e.staleSince == nil && (e.fiveHour != nil || e.sevenDay != nil) {
+        for (p, e) in zip(profiles, entries)
+        where e.error == nil && e.staleSince == nil && (e.fiveHour != nil || e.sevenDay != nil) {
             UsageHistory.append(UsageSample(t: now, h: e.fiveHour, w: e.sevenDay,
                                             hWindow: e.fiveHourWindow, wWindow: e.sevenDayWindow),
-                                to: &h[e.name, default: []])
+                                to: &h[p.id, default: []])
         }
-        UsageHistory.prune(&h, profiles: Set(entries.map(\.name)))
+        UsageHistory.prune(&h, profiles: Set(profiles.map(\.id)))
         if h != history { history = h; UsageHistory.save(h) }
 
         WidgetCenter.shared.reloadAllTimelines()
@@ -169,7 +171,8 @@ extension ProfileStore {
     }
 
     // A profile's first two limits go in the snapshot's two column pairs
-    // (see UsageSnapshot); its per-model limits in `limits`.
+    // (see UsageSnapshot); its per-model limits in `limits`. One entry per
+    // profile, in the same order.
     func snapshotEntries() -> [UsageSnapshot.Entry] {
         profiles.map { p -> UsageSnapshot.Entry in
             let u = usage[p.id]
@@ -276,7 +279,7 @@ extension ProfileStore {
         let n = profiles.count, r = running.count
         var parts = ["\(n) profile\(n == 1 ? "" : "s")", r == 0 ? "none running" : "\(r) running"]
         if let b = roomiestProfile(), let h = usage[b.id]?.primary?.used {
-            parts.append("most room in \(b.name) (\(max(0, 100 - Int(h.rounded())))% left)")
+            parts.append("most room in \(label(b)) (\(max(0, 100 - Int(h.rounded())))% left)")
         }
         return parts.joined(separator: " · ")
     }

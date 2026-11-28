@@ -231,7 +231,8 @@ struct UsageSnapshot: Codable {
         var provider: String? = nil
         var fiveHourWindow: Double? = nil
         var sevenDayWindow: Double? = nil
-        var id: String { name }
+        // A name is unique within one app, so with its app.
+        var id: String { (provider ?? "claude") + ":" + name }
     }
     var updated: Date
     var profiles: [Entry]
@@ -270,6 +271,18 @@ struct UsageSnapshot: Codable {
 }
 
 extension UsageSnapshot.Entry {
+    // The widget's link: lanes://launch?profile=<name>&provider=<id>
+    // launches or focuses that profile (a name is unique within one app
+    // only); lanes://open pops the menu bar panel. Handled by the app.
+    var launchURL: URL {
+        var c = URLComponents()
+        c.scheme = "lanes"
+        c.host = "launch"
+        c.queryItems = [URLQueryItem(name: "profile", value: name),
+                        URLQueryItem(name: "provider", value: provider ?? "claude")]
+        return c.url!
+    }
+
     // The limits the file has columns for, as limits (see UsageSnapshot):
     // Claude's two, or as many as the other provider's entry has windows for.
     var meters: [UsageLimit] {

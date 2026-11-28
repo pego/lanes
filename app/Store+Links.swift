@@ -162,7 +162,7 @@ extension ProfileStore {
         guard let lanes = scriptPath else { linkFailed("The bundled lanes script is missing from the app."); return }
         DispatchQueue.global(qos: .userInitiated).async {
             var failure: String?
-            do { try runTool("/bin/zsh", [lanes, "launch", p.name], env: ["LANES_FROM_CHOOSER": "1"]) }
+            do { try runTool("/bin/zsh", [lanes, "launch", p.cliRef], env: ["LANES_FROM_CHOOSER": "1"]) }
             catch { failure = error.localizedDescription }
             DispatchQueue.main.async {
                 if let failure { self.linkFailed(failure); return }
@@ -180,7 +180,7 @@ extension ProfileStore {
         } else if Date() < deadline {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.waitForLaunch(of: p, deadline: deadline, then: then) }
         } else {
-            linkFailed("\(p.name) didn't start in time, so the \(p.provider.name) link wasn't opened. Click it again.")
+            linkFailed("\(label(p)) didn't start in time, so the \(p.provider.name) link wasn't opened. Click it again.")
         }
     }
 

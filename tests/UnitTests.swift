@@ -1119,6 +1119,75 @@ enum UnitTests {
             }
         }
 
+        test("Names: the folder is the profile, .lanes-name what it's called") {
+            let root = NSTemporaryDirectory() + "lanes-names-test-\(UUID().uuidString)"
+            defer { try? FileManager.default.removeItem(atPath: root) }
+            let work = root + "/Work", gptWork = root + "/Work (ChatGPT)"
+            for d in [work, gptWork] { try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
+            // No .lanes-name: the folder's own name, as every profile before 1.0.
+            equal(Profile.name(ofProfileAt: work), "Work")
+            for (text, name) in [("Work\n", "Work"), (" Work \nignored", "Work"), ("", "Work (ChatGPT)"), ("\n\n", "Work (ChatGPT)")] {
+                try text.write(toFile: gptWork + "/.lanes-name", atomically: true, encoding: .utf8)
+                equal(Profile.name(ofProfileAt: gptWork), name)
+            }
+            let c = Profile(name: "Work", dataDir: work, colorName: "blue")
+            let g = Profile(name: "Work", dataDir: gptWork, colorName: "blue", providerID: "chatgpt")
+            let solo = Profile(name: "Solo", dataDir: root + "/Solo", colorName: "pink", providerID: "chatgpt")
+            let def = Profile(name: "Default", dataDir: nil, colorName: "orange")
+            equal(c.id, "Work")
+            equal(g.id, "Work (ChatGPT)")
+            equal(def.id, "Default")
+            expect(c.id != g.id && c != g)
+            equal(c.cliRef, "claude:Work")
+            equal(g.cliRef, "chatgpt:Work")
+            // The app in the name only where the name is shared and the app not shown.
+            let all = [def, c, g, solo]
+            equal(c.label(among: all), "Work · Claude")
+            equal(g.label(among: all), "Work · ChatGPT")
+            equal(solo.label(among: all), "Solo")
+            equal(c.label(among: [def, c, solo]), "Work")
+            let s = ProfileStore(live: false)
+            s.profiles = all
+            equal(s.label(ofID: "Work (ChatGPT)"), "Work · ChatGPT")
+            equal(s.label(ofID: "Gone"), "Gone")
+            // Usage, the widget's rows and history go by id: both Works apart.
+            s.usage = ["Work": Usage(fiveHour: 20, sevenDay: 30), "Work (ChatGPT)": Usage(fiveHour: 70, sevenDay: 10)]
+            let entries = s.snapshotEntries()
+            equal(entries.map(\.name), ["Default", "Work", "Work", "Solo"])
+            equal(Set(entries.map(\.id)).count, 4)
+            equal(entries[1].fiveHour, 20)
+            equal(entries[2].fiveHour, 70)
+            let url = entries[2].launchURL.absoluteString
+            expect(url.contains("profile=Work") && url.contains("provider=chatgpt"), url)
+            expect(entries[1].launchURL.absoluteString.contains("provider=claude"))
+        }
+
+        test("Names: unique within one app, so the same name on another app is fine") {
+            let c = Profile(name: "Work", dataDir: "/tmp/p/Work", colorName: "blue")
+            let g = Profile(name: "Research", dataDir: "/tmp/p/Research", colorName: "blue", providerID: "chatgpt")
+            let def = Profile(name: "Default", dataDir: nil, colorName: "orange")
+            let existing = [def, c, g]
+            equal(AddSheet.problem("Work", provider: Providers.chatgpt, existing: existing), nil)
+            equal(AddSheet.problem("Research", provider: Providers.claude, existing: existing), nil)
+            equal(AddSheet.problem("Work", provider: Providers.claude, existing: existing),
+                  "You already have a Claude lane called “Work”.")
+            equal(AddSheet.problem("research", provider: Providers.chatgpt, existing: existing),
+                  "You already have a ChatGPT lane called “research”.")
+            expect(AddSheet.problem("Default", provider: Providers.chatgpt, existing: existing) != nil)
+            expect(AddSheet.problem("", provider: Providers.claude, existing: existing) != nil)
+            // Alert buttons say which Work they open.
+            let both = [def, c, Profile(name: "Work", dataDir: "/tmp/p/Work (ChatGPT)", colorName: "blue", providerID: "chatgpt")]
+            let cats = AlertAction.categories(for: both.map { $0.label(among: both) })
+            expect(cats.contains { $0.identifier == "reset|Work · ChatGPT" && $0.actions.map(\.title) == ["Open Work · ChatGPT"] })
+            expect(cats.contains { $0.identifier == "threshold|Work · Claude" })
+        }
+
+        test("Names: bin/lanes reads .lanes-name and qualifies a second app's folder") {
+            let script = try String(contentsOfFile: "bin/lanes", encoding: .utf8)
+            expect(script.contains("local f=\"$1/.lanes-name\""), "bin/lanes reads .lanes-name like Profile.name(ofProfileAt:)")
+            expect(script.contains("base=\"$1 ($(provider_name \"$2\"))\""), "a second app's folder is \"Work (ChatGPT)\"")
+        }
+
         print(failures == 0 ? "unit tests: \(checks) checks passed" : "unit tests: \(failures) of \(checks) failed")
         exit(failures == 0 ? 0 : 1)
     }

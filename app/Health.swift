@@ -144,7 +144,10 @@ extension ProfileStore {
             claimLinksIfNeeded()
         case "login": setLaunchAtLogin(true)
         default:
-            if action.hasPrefix("launcher:") { runLanes(["add", String(action.dropFirst("launcher:".count))]) }
+            // Rows go by profile id (its folder); lanes add rebuilds by name and app.
+            if action.hasPrefix("launcher:"), let p = profiles.first(where: { $0.id == String(action.dropFirst("launcher:".count)) }) {
+                runLanes(["add", p.name, "--provider", p.providerID])
+            }
             if action.hasPrefix("signin:"), let p = profiles.first(where: { $0.id == String(action.dropFirst("signin:".count)) }) {
                 launch(p)
             }

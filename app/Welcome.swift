@@ -153,7 +153,7 @@ struct WelcomeSheet: View {
     private var laneProvider: any Provider { Providers.named(laneApp) }
     private var laneProblem: String? {
         laneName.trimmingCharacters(in: .whitespaces).isEmpty ? nil
-            : AddSheet.problem(profileDisplayName(laneName), existing: store.profiles.map(\.name))
+            : AddSheet.problem(profileDisplayName(laneName), provider: laneProvider, existing: store.profiles)
     }
     private var canCreateLane: Bool { !profileDisplayName(laneName).isEmpty && laneProblem == nil }
 
