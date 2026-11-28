@@ -719,6 +719,11 @@ struct AddSheet: View {
 
     private var problem: String? {
         guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return Self.problem(display, existing: existing)
+    }
+
+    // What's wrong with a new profile's name, if anything (Welcome asks too).
+    static func problem(_ display: String, existing: [String]) -> String? {
         if display.isEmpty { return "Use at least one letter or digit." }
         if display == "Default" { return "“Default” is your main Claude. Pick another name." }
         if existing.contains(where: { $0.caseInsensitiveCompare(display) == .orderedSame }) {

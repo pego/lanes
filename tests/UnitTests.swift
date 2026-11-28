@@ -1048,6 +1048,24 @@ enum UnitTests {
             }
         }
 
+        test("Welcome: finds the apps, and asks for the Keychain only for Claude") {
+            let missing = UnknownProvider(id: "nowhere")
+            let found = WelcomeApp.detect([Providers.claude, Providers.chatgpt, missing])
+            equal(found.map(\.provider.id), ["claude", "chatgpt", "nowhere"])
+            equal(found[0].installed, FileManager.default.fileExists(atPath: "/Applications/Claude.app")
+                  || FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Applications/Claude.app"))
+            equal(found[1].installed, FileManager.default.fileExists(atPath: "/Applications/ChatGPT.app")
+                  || FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Applications/ChatGPT.app"))
+            expect(!found[2].installed)
+            let claudeHere = WelcomeApp(provider: Providers.claude, installed: true)
+            let claudeGone = WelcomeApp(provider: Providers.claude, installed: false)
+            let gptHere = WelcomeApp(provider: Providers.chatgpt, installed: true)
+            expect(WelcomeApp.needsKeychain([claudeHere, gptHere]))
+            expect(!WelcomeApp.needsKeychain([claudeGone, gptHere]))
+            expect(!WelcomeApp.needsKeychain([gptHere]))
+            expect(!WelcomeApp.needsKeychain([]))
+        }
+
         test("Widget badges: one file per app and color, the Default lane's own") {
             equal(UsageSnapshot.badgeName(provider: "chatgpt", color: "blue", isDefault: false), "chatgpt-blue.png")
             equal(UsageSnapshot.badgeName(provider: "claude", color: "orange", isDefault: false), "claude-orange.png")
