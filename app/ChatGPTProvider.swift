@@ -32,7 +32,8 @@ struct ChatGPTProvider: Provider {
     // "open in app" links come as codex://, which Lanes routes like Claude's.
     let linkScheme: String? = "codex"
     let updater = UpdaterKind.sparkle
-    let iconStyle = IconStyle.tintedPlate
+    // A white plate with a near-black glyph.
+    let iconStyle = IconStyle(plate: [0.950, 0.950, 0.953], glyph: [0.113, 0.120, 0.157])
     var defaultDataDir: String { NSHomeDirectory() + "/Library/Application Support/Codex" }
     let usageService = "chatgpt.com"
     let keychainItem: String? = nil

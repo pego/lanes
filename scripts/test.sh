@@ -200,6 +200,21 @@ if [[ -d /Applications/ChatGPT.app ]]; then
   check "chatgpt: statusline leaves it out" sh -c '! HOME="$1" zsh "$2" statusline --tsv | grep -q "^Gpt"' _ "$sandbox" "$installed/Contents/Resources/lanes"
   lanes_sb remove gpt --delete-data >/dev/null 2>&1
 fi
+# Lane colors: the palette's names map to the stored ones, and the helper
+# draws an icon with its plate in the lane color.
+lanes_pal() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" "$@" }
+pal_dir="$sandbox/Library/Application Support/Lanes/profiles/Pal"
+check "colors: add takes a palette name" lanes_pal add pal --color coral
+check "colors: stored under its old name" grep -qx orange "$pal_dir/.lanes-color"
+check "colors: lime is new" lanes_pal color pal lime
+check "colors: lime is stored" grep -qx lime "$pal_dir/.lanes-color"
+check "colors: azure is blue" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" color pal Azure >/dev/null && grep -qx blue "$3/.lanes-color"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$pal_dir"
+check "colors: an unknown one lists the palette" sh -c 'HOME="$1" zsh "$2" color pal mauve 2>&1 | grep -qF "orange yellow lime green teal blue purple pink red"' _ "$sandbox" "$installed/Contents/Resources/lanes"
+lanes_pal remove pal --delete-data >/dev/null 2>&1
+recolored="$sandbox/recolored.icns"
+check "helper recolors an icon" "$cached/Contents/MacOS/Lanes Helper" recolor "$launcher" "$recolored" 0.31 0.66 0.94 0.9 0.4 0.25 0.975 0.975 0.975
+check "the recolored icon is a full icns" sh -c 'iconutil -c iconset "$1" -o "$2" && test -f "$2/icon_512x512@2x.png"' _ "$recolored" "$sandbox/recolored.iconset"
+
 touch -t 200001010000 "$launcher"
 setup --if-needed >/dev/null 2>&1
 check "setup --if-needed skips when current" test "$(stat -f %Sm -t %Y "$launcher")" = 2000

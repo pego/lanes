@@ -5,6 +5,7 @@
 // Never touches the network, the Keychain or real profiles.
 
 import Foundation
+import AppKit
 import CommonCrypto
 
 private var failures = 0
@@ -387,7 +388,7 @@ enum UnitTests {
             equal(c.probeURL, URL(string: "claude://"))
             equal(c.appCandidates, ["/Applications/Claude.app", NSHomeDirectory() + "/Applications/Claude.app"])
             equal(c.clonePath(in: "/c", profile: "Work"), "/c/Claude Work.app")
-            expect(c.updater == .squirrel && c.iconStyle == .hueShift)
+            expect(c.updater == .squirrel)
         }
 
         test("Process matching: main processes only, the install apart from clones") {
@@ -414,7 +415,7 @@ enum UnitTests {
             equal(g.keychainItem, nil)
             equal(g.appCandidates, ["/Applications/ChatGPT.app", NSHomeDirectory() + "/Applications/ChatGPT.app"])
             equal(g.clonePath(in: "/c", profile: "Work"), "/c/ChatGPT Work.app")
-            expect(g.updater == .sparkle && g.iconStyle == .tintedPlate)
+            expect(g.updater == .sparkle)
             // An expired ChatGPT sign-in renews once the app runs; Claude's doesn't.
             expect(g.renewsSignIn && !Providers.claude.renewsSignIn)
             // Its processes and Claude's are told apart; helpers and the
@@ -1014,6 +1015,84 @@ enum UnitTests {
             equal(store.statusLineOn.count, 2)
             equal(ProfileStore.joined(["A", "B", "C"]), "A, B and C")
             equal(store.statusLineSummary, "On for 2 of 5 profiles. Acme has its own. Can't read the settings of Bad.")
+        }
+
+        test("Palette: stored names keep working, with Lanes' own colors") {
+            func hex(_ n: String) -> String {
+                let c = ProfileColor.named(n)
+                return String(format: "%02X%02X%02X", Int((c.r * 255).rounded()), Int((c.g * 255).rounded()), Int((c.b * 255).rounded()))
+            }
+            equal(hex("orange"), "F47369"); equal(ProfileColor.named("orange").label, "Coral")
+            equal(hex("yellow"), "F2A93B"); equal(ProfileColor.named("yellow").label, "Amber")
+            equal(hex("green"), "3DBE7A")
+            equal(hex("teal"), "2BB3B1")
+            equal(hex("blue"), "4FA8F0"); equal(ProfileColor.named("blue").label, "Azure")
+            equal(hex("purple"), "8E7CF0"); equal(ProfileColor.named("purple").label, "Violet")
+            equal(hex("pink"), "E2669E")
+            equal(hex("lime"), "A3CF55")
+            equal(hex("red"), "C8364A")
+            equal(ProfileColor.all.first?.name, "orange")
+            equal(ProfileColor.named("no-such").name, "orange")
+            // bin/lanes keeps the same names, values and order.
+            let script = (try? String(contentsOfFile: "bin/lanes", encoding: .utf8)) ?? ""
+            for c in ProfileColor.all {
+                let line = String(format: "  %@ \"%.3f %.3f %.3f\"", c.name.padding(toLength: 6, withPad: " ", startingAt: 0), c.r, c.g, c.b)
+                expect(script.contains(line), "PLATES in bin/lanes: \(line)")
+            }
+            expect(script.contains("COLORS=(\(ProfileColor.all.map(\.name).joined(separator: " ")))"), "COLORS in bin/lanes")
+            for p in [Providers.claude, Providers.chatgpt] as [any Provider] {
+                let f = { (v: [Double]) in v.map { String(format: "%.3f", $0) }.joined(separator: " ") }
+                let lines = script.components(separatedBy: "\n").map { $0.split(separator: " ").joined(separator: " ") }
+                expect(lines.contains("\(p.id):icon_plate) print -- \"\(f(p.iconStyle.plate))\" ;;"), "icon_plate of \(p.id)")
+                expect(lines.contains("\(p.id):icon_glyph) print -- \"\(f(p.iconStyle.glyph))\" ;;"), "icon_glyph of \(p.id)")
+            }
+        }
+
+        test("Icons: the plate takes the lane color exactly, the glyph keeps its own") {
+            // A stand-in icon: a plate in Claude's color with a white glyph
+            // square in the middle, and one in ChatGPT's (white, dark glyph).
+            for p in [Providers.claude, Providers.chatgpt] as [any Provider] {
+                let st = p.iconStyle
+                let img = NSImage(size: NSSize(width: 64, height: 64))
+                img.lockFocus()
+                NSColor(srgbRed: st.plate[0], green: st.plate[1], blue: st.plate[2], alpha: 1).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 64, height: 64), xRadius: 14, yRadius: 14).fill()
+                NSColor(srgbRed: st.glyph[0], green: st.glyph[1], blue: st.glyph[2], alpha: 1).setFill()
+                NSRect(x: 24, y: 24, width: 16, height: 16).fill()
+                img.unlockFocus()
+                for c in ProfileColor.all {
+                    guard let cg = recolorPlate(img, px: 64, lane: c.rgb, style: st),
+                          let data = cg.dataProvider?.data as Data? else { expect(false, "recolor \(p.id)"); continue }
+                    func px(_ x: Int, _ y: Int) -> [Double] {
+                        let i = y * cg.bytesPerRow + x * 4
+                        return (0..<4).map { Double(data[i + $0]) / 255 }
+                    }
+                    let plate = px(10, 32), glyph = px(32, 32), corner = px(0, 0)
+                    for k in 0..<3 {
+                        expect(abs(plate[k] - c.rgb[k]) < 0.02, "\(p.id) \(c.name) plate \(plate)")
+                        expect(abs(glyph[k] - st.glyph[k]) < 0.02, "\(p.id) \(c.name) glyph \(glyph)")
+                    }
+                    expect(corner[3] < 0.05, "transparent corner stays transparent")
+                }
+            }
+            // The real icons, when the apps are here: their plate and glyph sit
+            // where the style says (so the plate goes to the lane color).
+            for p in [Providers.claude, Providers.chatgpt] as [any Provider] where p.isInstalled {
+                let lane = ProfileColor.named("blue")
+                guard let cg = recolorPlate(p.icon, px: 256, lane: lane.rgb, style: p.iconStyle),
+                      let data = cg.dataProvider?.data as Data? else { continue }
+                var plateHits = 0, glyphHits = 0, opaque = 0
+                for y in stride(from: 0, to: 256, by: 4) { for x in stride(from: 0, to: 256, by: 4) {
+                    let i = y * cg.bytesPerRow + x * 4
+                    guard data[i + 3] == 255 else { continue }
+                    opaque += 1
+                    let v = (0..<3).map { Double(data[i + $0]) / 255 }
+                    if zip(v, lane.rgb).allSatisfy({ abs($0 - $1) < 0.06 }) { plateHits += 1 }
+                    if zip(v, p.iconStyle.glyph).allSatisfy({ abs($0 - $1) < 0.06 }) { glyphHits += 1 }
+                }}
+                expect(Double(plateHits) / Double(opaque) > 0.4, "\(p.id): most of the plate in the lane color (\(plateHits)/\(opaque))")
+                expect(glyphHits > opaque / 20, "\(p.id): the glyph kept (\(glyphHits)/\(opaque))")
+            }
         }
 
         print(failures == 0 ? "unit tests: \(checks) checks passed" : "unit tests: \(failures) of \(checks) failed")

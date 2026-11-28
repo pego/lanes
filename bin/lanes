@@ -51,20 +51,12 @@ PROFILES_DIR="$DATA_DIR/profiles"
 WATCH_LABEL="${LANES_WATCH_LABEL:-$BUNDLE_PREFIX.watch}"  # override: tests
 WATCH_PLIST="$HOME/Library/LaunchAgents/$WATCH_LABEL.plist"
 
-# Per-profile icon colors: hue rotation (degrees) applied to Claude's icon.
-# The white spark is unaffected by hue shifts; only the orange square moves.
-# A profile's color lives in <dataDir>/.lanes-color so it travels with the
-# profile folder — consistent with the no-registry design.
-typeset -A HUES=(
-  orange 0
-  red    -25
-  yellow 40
-  green  110
-  teal   160
-  blue   200
-  purple 250
-  pink   310
-)
+# Lane colors, in the palette's order. A profile's color lives in
+# <dataDir>/.lanes-color so it travels with the profile folder — consistent
+# with the no-registry design. The names predate Lanes' own palette and stay
+# as they were stored ("orange" is Coral); the palette's names work too (see
+# color_name). Their RGB values are in PLATES, below.
+COLORS=(orange yellow lime green teal blue purple pink red)
 
 # ---- helpers ---------------------------------------------------------------
 
@@ -99,8 +91,9 @@ provider_known() { (( ${PROVIDERS[(Ie)$1]} )) }
 #   config_env  the env var pointing it at a profile's private config dir…
 #   config_dir  …and that dir's name inside the profile folder
 #   display     how it's called in prose
-#   icon_style  hue: its icon hue-rotated to the profile color; plate: a
-#               monochrome icon whose plate takes the color
+#   icon_plate  its icon's plate color, sRGB 0…1: the part that takes the
+#               lane color (see the helper's recolor)
+#   icon_glyph  its icon's glyph color, which stays as it is
 #   download    where to get it
 provider_value() {
   case "$1:$2" in
@@ -110,7 +103,8 @@ provider_value() {
     claude:config_env)  print -- "CLAUDE_CONFIG_DIR" ;;
     claude:config_dir)  print -- "claude-config" ;;
     claude:display)     print -- "Claude Desktop" ;;
-    claude:icon_style)  print -- "hue" ;;
+    claude:icon_plate)  print -- "0.898 0.398 0.253" ;;
+    claude:icon_glyph)  print -- "0.975 0.975 0.975" ;;
     claude:download)    print -- "claude.ai/download" ;;
     chatgpt:name)       print -- "ChatGPT" ;;
     chatgpt:apps)       print -l -- "/Applications/ChatGPT.app" "$HOME/Applications/ChatGPT.app" ;;
@@ -118,7 +112,8 @@ provider_value() {
     chatgpt:config_env) print -- "CODEX_HOME" ;;
     chatgpt:config_dir) print -- "codex-home" ;;
     chatgpt:display)    print -- "ChatGPT" ;;
-    chatgpt:icon_style) print -- "plate" ;;
+    chatgpt:icon_plate) print -- "0.950 0.950 0.953" ;;
+    chatgpt:icon_glyph) print -- "0.113 0.120 0.157" ;;
     chatgpt:download)   print -- "chatgpt.com/download" ;;
     *) err "Unknown provider value '$2' for '$1'." ;;
   esac
@@ -255,9 +250,10 @@ build_helper() {
 import AppKit
 import CoreImage
 
-// helper tint <src.app|.icns> <dst.icns> <hueDegrees>   hue-rotated copy
-// helper grid <src.app|.icns> <dst.icns>                quartered multi-hue manager icon
-// helper plate <src.app|.icns> <dst.icns> <r> <g> <b>   monochrome icon, plate in that color
+// helper recolor <src.app|.icns> <dst.icns> <lane r g b> <plate r g b> <glyph r g b>
+//                                                  the icon with its plate in the lane color
+// helper grid <src.app|.icns> <dst.icns> <plate r g b> <glyph r g b>
+//                                                  quartered multi-color manager icon
 // helper seticon <icon> <target>                   Finder custom icon (Dock honors it,
 //                                                  and it does not break code signatures)
 // helper focus <pid>                               activate a running app by pid
@@ -292,35 +288,41 @@ let iconset = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("tint-\(ProcessInfo.processInfo.processIdentifier).iconset")
 try! FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 
-func tintedCG(_ hue: Double, px: Int, plate: [Double]? = nil) -> CGImage? {
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
-                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                     isPlanar: false, colorSpaceName: .calibratedRGB,
-                                     bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+// Repaints the icon's plate in the lane color and keeps its glyph: each
+// pixel sits on the line from the plate color to the glyph color (t: 0 on
+// the plate, 1 on the glyph, in between on edges and in the plate's light
+// and shade) and is redrawn at the same t between the lane color and the
+// glyph color. The app's recolorPlate (app/Components.swift) is the same code.
+func recolorCG(px: Int, lane: [Double], plate: [Double], glyph: [Double]) -> CGImage? {
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: px * 4,
+                              space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+          let data = ctx.data else { return nil }
     NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
     src.draw(in: CGRect(x: 0, y: 0, width: px, height: px))
     NSGraphicsContext.restoreGraphicsState()
-    guard let ci = CIImage(bitmapImageRep: rep) else { return nil }
-    var out = ci
-    if let plate, plate.count == 3 {
-        // White times the color is the color; the dark glyph stays dark and
-        // the transparent corners transparent (same as the app's window).
-        let f = CIFilter(name: "CIColorMatrix")!
-        f.setValue(ci, forKey: kCIInputImageKey)
-        f.setValue(CIVector(x: plate[0], y: 0, z: 0, w: 0), forKey: "inputRVector")
-        f.setValue(CIVector(x: 0, y: plate[1], z: 0, w: 0), forKey: "inputGVector")
-        f.setValue(CIVector(x: 0, y: 0, z: plate[2], w: 0), forKey: "inputBVector")
-        guard let o = f.outputImage else { return nil }
-        out = o
-    } else if hue != 0 {
-        let f = CIFilter(name: "CIHueAdjust")!
-        f.setValue(ci, forKey: kCIInputImageKey)
-        f.setValue(hue * .pi / 180, forKey: kCIInputAngleKey)
-        guard let o = f.outputImage else { return nil }
-        out = o
+    let d = (0..<3).map { glyph[$0] - plate[$0] }
+    let dd = d.reduce(0) { $0 + $1 * $1 }
+    guard dd > 0 else { return ctx.makeImage() }
+    let buf = data.bindMemory(to: UInt8.self, capacity: px * px * 4)
+    for i in stride(from: 0, to: px * px * 4, by: 4) {
+        let a = Double(buf[i + 3])
+        if a == 0 { continue }
+        var t = 0.0
+        for c in 0..<3 { t += (Double(buf[i + c]) / a - plate[c]) * d[c] }
+        t = min(max(t / dd, -0.5), 1)
+        for c in 0..<3 {
+            let v = lane[c] * (1 - t) + glyph[c] * t
+            buf[i + c] = UInt8((min(max(v, 0), 1) * a).rounded())
+        }
     }
-    return CIContext().createCGImage(out, from: CGRect(x: 0, y: 0, width: px, height: px))
+    return ctx.makeImage()
+}
+
+func rgb(_ from: Int) -> [Double] {
+    let v = a.dropFirst(from).prefix(3).compactMap(Double.init)
+    return v.count == 3 ? v : [1, 1, 1]
 }
 
 func emit(_ size: Int, _ scale: Int) {
@@ -333,36 +335,28 @@ func emit(_ size: Int, _ scale: Int) {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = ctx
     if mode == "grid" {
-        // One full-size Claude icon, quartered: each quadrant shows the same
-        // icon in a different hue. Full render clipped per quadrant, so the
+        // One full-size icon, quartered: each quadrant shows the same icon in
+        // a different lane color. Full render clipped per quadrant, so the
         // artwork lines up seamlessly across the color boundaries.
-        // Top-left orange, top-right blue, bottom-left green, bottom-right
-        // purple (rects below are in CG bottom-left coordinates).
+        // Top-left Coral, top-right Azure, bottom-left Green, bottom-right
+        // Violet (rects below are in CG bottom-left coordinates).
         let half = Double(px) / 2
-        let quadrants: [(Double, CGRect)] = [
-            (0,   CGRect(x: 0,    y: half, width: half, height: half)),
-            (200, CGRect(x: half, y: half, width: half, height: half)),
-            (110, CGRect(x: 0,    y: 0,    width: half, height: half)),
-            (250, CGRect(x: half, y: 0,    width: half, height: half)),
+        let quadrants: [([Double], CGRect)] = [
+            ([0.957, 0.451, 0.412], CGRect(x: 0,    y: half, width: half, height: half)),
+            ([0.310, 0.659, 0.941], CGRect(x: half, y: half, width: half, height: half)),
+            ([0.239, 0.745, 0.478], CGRect(x: 0,    y: 0,    width: half, height: half)),
+            ([0.557, 0.486, 0.941], CGRect(x: half, y: 0,    width: half, height: half)),
         ]
         let full = CGRect(x: 0, y: 0, width: px, height: px)
-        for (hue, rect) in quadrants {
-            guard let cg = tintedCG(hue, px: px) else { continue }
+        for (lane, rect) in quadrants {
+            guard let cg = recolorCG(px: px, lane: lane, plate: rgb(4), glyph: rgb(7)) else { continue }
             ctx.cgContext.saveGState()
             ctx.cgContext.clip(to: rect)
             ctx.cgContext.draw(cg, in: full)
             ctx.cgContext.restoreGState()
         }
-    } else if mode == "plate" {
-        let rgb = a.dropFirst(4).prefix(3).compactMap(Double.init)
-        if let cg = tintedCG(0, px: px, plate: rgb.count == 3 ? Array(rgb) : [1, 1, 1]) {
-            ctx.cgContext.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
-        }
-    } else {
-        let hue = a.count > 4 ? (Double(a[4]) ?? 0) : 0
-        if let cg = tintedCG(hue, px: px) {
-            ctx.cgContext.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
-        }
+    } else if let cg = recolorCG(px: px, lane: rgb(4), plate: rgb(7), glyph: rgb(10)) {
+        ctx.cgContext.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
     }
     NSGraphicsContext.restoreGraphicsState()
     guard let png = canvas.representation(using: .png, properties: [:]) else { return }
@@ -397,44 +391,40 @@ EOF
   /usr/bin/codesign --force --sign - "$bundle" 2>/dev/null
 }
 
-# The helper's own icon is the same multi-hue grid as the manager app. Skipped
+# The helper's own icon is the same multi-color grid as the manager app. Skipped
 # silently when Claude.app is missing; retried on the next call. Re-signs the
 # bundle, whose seal the new resource broke.
 helper_icon() {
   local tool="$1" out="$2" claude_app
   claude_app=$(find_claude_app 2>/dev/null) || return 0
-  "$tool" grid "$claude_app" "$out" 2>/dev/null &&
+  "$tool" grid "$claude_app" "$out" ${=$(provider_value claude icon_plate)} ${=$(provider_value claude icon_glyph)} 2>/dev/null &&
     /usr/bin/codesign --force --sign - "${tool:h:h:h}" 2>/dev/null || true
 }
 
 # Writes the profile icon to the given path: the app's current icon (from
-# the app, not its legacy .icns) in the profile color: Claude's hue-rotated
-# when hue != 0 (hue 0 still goes through the helper so orange profiles get
-# the same shape), ChatGPT's on a plate of the color. Without the helper,
-# falls back to the bundle's .icns. Returns 1 if no source icon.
+# the app, not its legacy .icns) with its plate in the profile color and its
+# glyph as it is. Without the helper, falls back to the bundle's .icns.
+# Returns 1 if no source icon.
 make_icns() {
-  local app="$1" color="$2" out="$3" provider="${4:-claude}" icns tool hue
-  hue=$(hue_for_color "$color")
+  local app="$1" color="$2" out="$3" provider="${4:-claude}" icns tool
   if tool=$(ensure_tint_tool); then
-    if [[ "$(provider_value "$provider" icon_style)" == plate ]]; then
-      "$tool" plate "$app" "$out" ${=PLATES[$color]:-1 1 1} 2>/dev/null && return 0
-    else
-      "$tool" tint "$app" "$out" "$hue" 2>/dev/null && return 0
-    fi
+    "$tool" recolor "$app" "$out" ${=PLATES[$color]:-${PLATES[orange]}} \
+      ${=$(provider_value "$provider" icon_plate)} ${=$(provider_value "$provider" icon_glyph)} \
+      2>/dev/null && return 0
   fi
   icns=$(print -l -- "$app/Contents/Resources"/*.icns(N) | head -1)
   [[ -n "$icns" ]] || return 1
-  [[ "$hue" != "0" || "$provider" != claude ]] &&
-    warn "Could not tint icon (swiftc missing?). Using the plain $(provider_value "$provider" name) icon."
+  warn "Could not color the icon (swiftc missing?). Using the plain $(provider_value "$provider" name) icon."
   cp "$icns" "$out"
 }
 
-# The manager app's own icon: a 2x2 multi-hue grid so the Dock/Spotlight
+# The manager app's own icon: a 2x2 multi-color grid so the Dock/Spotlight
 # entry is distinguishable from an actual Claude instance. Falls back to
 # the plain Claude icon when swiftc is unavailable.
 make_manager_icns() {
   local claude_app="$1" out="$2" icns tool
-  if tool=$(ensure_tint_tool) && "$tool" grid "$claude_app" "$out" 2>/dev/null; then
+  if tool=$(ensure_tint_tool) &&
+     "$tool" grid "$claude_app" "$out" ${=$(provider_value claude icon_plate)} ${=$(provider_value claude icon_glyph)} 2>/dev/null; then
     return 0
   fi
   icns=$(print -l -- "$claude_app/Contents/Resources"/*.icns(N) | head -1)
@@ -442,22 +432,33 @@ make_manager_icns() {
   cp "$icns" "$out"
 }
 
-hue_for_color() {
-  print -- "${HUES[$1]:-0}"
+# The lane colors as sRGB 0…1: the plate of a profile's icon and the lane in
+# the app. Mirrors ProfileColor in app/Shared.swift.
+typeset -A PLATES=(
+  orange "0.957 0.451 0.412"
+  yellow "0.949 0.663 0.231"
+  lime   "0.639 0.812 0.333"
+  green  "0.239 0.745 0.478"
+  teal   "0.169 0.702 0.694"
+  blue   "0.310 0.659 0.941"
+  purple "0.557 0.486 0.941"
+  pink   "0.886 0.400 0.620"
+  red    "0.784 0.212 0.290"
+)
+
+# A color as stored: its stored name, or the palette's name for it
+# (coral → orange). Empty for an unknown one.
+color_name() {
+  local c="${1:l}"
+  case "$c" in
+    coral) c=orange ;; amber) c=yellow ;; azure) c=blue ;; violet) c=purple ;;
+  esac
+  (( ${COLORS[(Ie)$c]} )) && print -- "$c"
 }
 
-# The same colors as RGB, for a monochrome icon (ChatGPT's): its white plate
-# is multiplied into the color. Mirrors ProfileColor in app/Shared.swift.
-typeset -A PLATES=(
-  orange "0.85 0.47 0.34"
-  red    "0.86 0.34 0.32"
-  yellow "0.80 0.63 0.25"
-  green  "0.36 0.69 0.42"
-  teal   "0.27 0.65 0.62"
-  blue   "0.33 0.56 0.83"
-  purple "0.62 0.47 0.83"
-  pink   "0.83 0.42 0.62"
-)
+# Bumped when the way profile icons are drawn changes, so every clone and
+# launcher is re-iconed once (see ensure_clone, sync_install).
+ICON_VERSION=2
 
 app_version() {
   /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1/Contents/Info.plist" 2>/dev/null || print -- "?"
@@ -582,10 +583,21 @@ apply_clone_icon() {
   local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}" tool tmp
   tool=$(ensure_tint_tool) || return 0
   tmp=$(mktemp -d)
-  if make_icns "$claude_app" "$color" "$tmp/icon.icns" "$provider"; then
-    "$tool" seticon "$tmp/icon.icns" "$clone" 2>/dev/null || true
+  if make_icns "$claude_app" "$color" "$tmp/icon.icns" "$provider" &&
+     "$tool" seticon "$tmp/icon.icns" "$clone" 2>/dev/null; then
+    print -- "$ICON_VERSION $color" > "$(icon_stamp "$clone")"
   fi
   rm -rf "$tmp"
+}
+
+# Beside each clone, what its icon was drawn with: "<ICON_VERSION> <color>".
+# A clone whose stamp is older (or missing: drawn by a Lanes before 1.0) is
+# re-iconed on its next launch, once.
+icon_stamp() { print -- "${1:h}/.${1:t}.icon" }
+
+clone_icon_current() {
+  local clone="$1" color="$2"
+  has_custom_icon "$clone" && [[ "$(cat "$(icon_stamp "$clone")" 2>/dev/null)" == "$ICON_VERSION $color" ]]
 }
 
 # Brings the profile's Claude.app clone into a good state WITHOUT ever
@@ -598,6 +610,8 @@ apply_clone_icon() {
 #   - clone == original but the
 #     self-update wiped its icon  -> re-clone (reclaim APFS sharing + recolor)
 #   - clone ahead of original     -> leave the newer bundle, just restore icon
+#   - icon drawn by an older Lanes
+#     or in another color         -> redraw the icon only
 ensure_clone() {
   local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}"
   local ov cv reclone=0
@@ -608,14 +622,14 @@ ensure_clone() {
     reclone=1
   elif [[ "$ov" != "?" && "$cv" != "?" ]] && version_lt "$cv" "$ov"; then
     reclone=1
-  elif [[ "$cv" == "$ov" && ( "$color" != "orange" || "$provider" != "claude" ) ]] && ! has_custom_icon "$clone"; then
+  elif [[ "$cv" == "$ov" ]] && ! has_custom_icon "$clone"; then
     reclone=1
   fi
 
   # Claude's updater can replace the clone in place as root (seen on
   # 2.26454.2), leaving a bundle we can neither refresh nor re-icon; the rm
   # would fail file by file and the launch would die silently.
-  if [[ -d "$clone" ]] && { (( reclone )) || { [[ "$color" != "orange" || "$provider" != "claude" ]] && ! has_custom_icon "$clone" } }; then
+  if [[ -d "$clone" ]] && { (( reclone )) || ! clone_icon_current "$clone" "$color" }; then
     [[ -z "$(find "$clone" ! -user "$USER" -print -quit 2>/dev/null)" ]] ||
       err "Profile app clone is not owned by you ($(provider_value "$provider" name)'s updater ran as root). Fix: sudo rm -rf '$clone'"
   fi
@@ -626,21 +640,21 @@ ensure_clone() {
     mkdir -p "${clone:h}"
     /bin/cp -Rc "$claude_app" "$clone" 2>/dev/null || /bin/cp -R "$claude_app" "$clone"
     apply_clone_icon "$claude_app" "$clone" "$color" "$provider"
-  elif [[ "$color" != "orange" || "$provider" != "claude" ]] && ! has_custom_icon "$clone"; then
+  elif ! clone_icon_current "$clone" "$color"; then
     # Clone is at/ahead of /Applications (self-updated) — keep the newer bundle
-    # intact and only restore the color the update dropped.
+    # intact and only restore (or redraw) its icon.
     apply_clone_icon "$claude_app" "$clone" "$color" "$provider"
   fi
 }
 
 color_of_profile() {
-  # Reads <dataDir>/.lanes-color; empty/missing means orange (untinted).
+  # Reads <dataDir>/.lanes-color; empty/missing means orange (Coral).
   local f="$1/.lanes-color"
   [[ -f "$f" ]] && print -- "$(head -1 "$f" | tr -d '[:space:]')" || print -- "orange"
 }
 
 # Compile an AppleScript source file into a .app with our bundle id and the
-# app's icon in the profile color (default: orange, Claude's own), replacing
+# app's icon in the profile color (default: orange, i.e. Coral), replacing
 # any existing bundle. --stay-open builds a stay-open applet (persistent
 # Dock tile).
 compile_launcher() {
@@ -787,7 +801,8 @@ cmd_add() {
   # Recreating a launcher for an existing profile keeps its color unless a
   # new one is given explicitly.
   [[ -z "$color" ]] && color=$(color_of_profile "$data_dir")
-  [[ -n "${HUES[$color]+x}" ]] || err "Unknown color '$color'. Available: ${(k)HUES}"
+  local given="$color"
+  color=$(color_name "$color") || err "Unknown color '$given'. Available: ${COLORS[*]}"
   print -- "$color" > "$data_dir/.lanes-color"
   [[ "$provider" == claude ]] || print -- "$provider" > "$data_dir/.lanes-provider"
   app_path=$(launcher_of_profile "$display")
@@ -1658,8 +1673,9 @@ cmd_watchdog() {
 
 cmd_color() {
   local raw="${1:-}" color="${2:-}"
-  [[ -n "$raw" && -n "$color" ]] || err "Usage: lanes color <name> <color>   Available: ${(k)HUES}"
-  [[ -n "${HUES[$color]+x}" ]] || err "Unknown color '$color'. Available: ${(k)HUES}"
+  [[ -n "$raw" && -n "$color" ]] || err "Usage: lanes color <name> <color>   Available: ${COLORS[*]}"
+  local given="$color"
+  color=$(color_name "$color") || err "Unknown color '$given'. Available: ${COLORS[*]}"
   local display data_dir app_path claude_app
   display=$(displayify "$(slugify "$raw")")
   data_dir="$PROFILES_DIR/$display"
@@ -2148,6 +2164,7 @@ cmd_remove() {
   local clone
   clone=$(clone_of_profile "$display")
   [[ -d "$clone" ]] && { rm -rf "$clone"; ok "Deleted profile app clone" }
+  rm -f "$(icon_stamp "$clone")"
 
   if [[ -d "$data_dir" ]]; then
     case "$mode" in

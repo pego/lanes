@@ -20,26 +20,39 @@ enum Brand {
     static let azure = adaptive(light: (0x1E, 0x88, 0xD6), dark: (0x88, 0xDC, 0xFF))
 }
 
-// Mirrors the HUES and PLATES palettes in bin/lanes — names must stay in sync.
+// Lanes' own lane palette. A lane's color says WHO (Work, a client), whatever
+// app it runs: it fills the lane's edge and meters and is the exact plate
+// color of its app icon (see recolorPlate). The stored names predate the
+// palette (an "orange" lane is Coral), so existing profiles keep theirs.
+// Mirrors PLATES in bin/lanes — names and values must stay in sync.
 struct ProfileColor: Identifiable, Hashable {
-    let name: String
-    let hue: Double        // degrees of hue rotation applied to Claude's icon
-    // The matching UI accent, which is also the plate color of a monochrome
-    // icon (ChatGPT's; see IconStyle).
+    let name: String       // stored in .lanes-color and accepted by the CLI
+    let label: String      // what the palette calls it: "Coral"
     let r: Double, g: Double, b: Double
 
     var id: String { name }
     var swatch: Color { Color(red: r, green: g, blue: b) }
+    var rgb: [Double] { [r, g, b] }
+
+    private init(_ name: String, _ label: String, _ hex: UInt32) {
+        self.name = name
+        self.label = label
+        r = Double(hex >> 16 & 0xFF) / 255
+        g = Double(hex >> 8 & 0xFF) / 255
+        b = Double(hex & 0xFF) / 255
+    }
 
     static let all: [ProfileColor] = [
-        ProfileColor(name: "orange", hue: 0,   r: 0.85, g: 0.47, b: 0.34),
-        ProfileColor(name: "red",    hue: -25, r: 0.86, g: 0.34, b: 0.32),
-        ProfileColor(name: "yellow", hue: 40,  r: 0.80, g: 0.63, b: 0.25),
-        ProfileColor(name: "green",  hue: 110, r: 0.36, g: 0.69, b: 0.42),
-        ProfileColor(name: "teal",   hue: 160, r: 0.27, g: 0.65, b: 0.62),
-        ProfileColor(name: "blue",   hue: 200, r: 0.33, g: 0.56, b: 0.83),
-        ProfileColor(name: "purple", hue: 250, r: 0.62, g: 0.47, b: 0.83),
-        ProfileColor(name: "pink",   hue: 310, r: 0.83, g: 0.42, b: 0.62),
+        ProfileColor("orange", "Coral",  0xF47369),
+        ProfileColor("yellow", "Amber",  0xF2A93B),
+        ProfileColor("lime",   "Lime",   0xA3CF55),
+        ProfileColor("green",  "Green",  0x3DBE7A),
+        ProfileColor("teal",   "Teal",   0x2BB3B1),
+        ProfileColor("blue",   "Azure",  0x4FA8F0),
+        ProfileColor("purple", "Violet", 0x8E7CF0),
+        ProfileColor("pink",   "Pink",   0xE2669E),
+        // Deeper than Coral, so the two never read as one.
+        ProfileColor("red",    "Red",    0xC8364A),
     ]
 
     static func named(_ name: String) -> ProfileColor {
