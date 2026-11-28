@@ -25,6 +25,14 @@ Profile** asks which app the lane is for. From the Terminal:
 sign-in, chats, connectors and Codex home, a launcher called "ChatGPT
 Research", and its own usage meters.
 
+### Can a Claude lane and a ChatGPT lane have the same name?
+
+Yes. A name only has to be unique within one app, so the same person can
+have a **Work** on Claude and a **Work** on ChatGPT, in the same color if
+they like. Each row shows its app's icon, and wherever the app isn't shown,
+such as a notification, it reads "Work · ChatGPT". In the Terminal,
+`lanes launch work` asks which one you mean: `lanes launch chatgpt:work`.
+
 ### Is this against Anthropic's or OpenAI's terms?
 
 Lanes runs the same apps: byte-identical APFS clones with their signature

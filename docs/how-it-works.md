@@ -26,8 +26,9 @@ connectors. That folder is a profile. The rest of Lanes is about making
 │   ├── Work/                 ← Claude's data for the Work profile
 │   │   ├── .lanes-color      ← "blue"
 │   │   └── claude-config/    ← its own Claude Code config
-│   ├── Research/             ← a ChatGPT profile's data
+│   ├── Work (ChatGPT)/       ← a ChatGPT profile also called Work
 │   │   ├── .lanes-provider   ← "chatgpt"
+│   │   ├── .lanes-name       ← "Work"
 │   │   └── codex-home/       ← its own Codex home (CODEX_HOME)
 │   └── Personal/
 ├── apps/                     ← per-profile clones of Claude.app and ChatGPT.app
@@ -38,6 +39,27 @@ connectors. That folder is a profile. The rest of Lanes is about making
 There's no registry, database or state file. The window, the menu bar, the
 widget and the CLI all discover profiles by listing `profiles/` when they
 need to. The color lives inside the profile folder, so it travels with it.
+
+### Names, and the same name on two apps
+
+A profile's folder is its identity, and it never moves: its data, its
+Claude Code config (whose Keychain item is named after the config folder's
+path) and its usage history all hang off it. Its name is the folder's
+name, unless a `.lanes-name` file in it says otherwise.
+
+A name is unique within one app, not across them, so "Work" can be a
+Claude profile and a ChatGPT one. The first gets the folder `Work`; the
+second gets `Work (ChatGPT)`, with `.lanes-name` saying "Work". Renaming
+(`lanes rename`) only rewrites `.lanes-name` and renames the profile's
+clone and launcher, which go by name ("Claude Work", "ChatGPT Work"), so
+nothing else moves. Profiles from before 1.0 have no `.lanes-name` and
+need no change.
+
+Wherever its app isn't shown, a shared name comes with it: a
+notification says "Work · ChatGPT is at 90%", and only when there are
+two Works. On the command line, a name on two apps is never guessed:
+`lanes launch work` lists `claude:work` and `chatgpt:work` to pick from.
+`lanes claude` and `lanes codex` already say which app they mean.
 
 ### Clones, not copies
 
@@ -197,10 +219,11 @@ or the weekly one within a day with at least 6 hours to spare.
 ### Spotlight launchers
 
 The "Claude Work" you find in Spotlight is a tiny `osacompile` applet in
-`~/Applications` that runs `lanes launch Work`. Each one gets:
+`~/Applications` that runs `lanes launch claude:Work`. Each one gets:
 
-- a unique `CFBundleIdentifier`, or LaunchServices treats every applet as
-  the same app;
+- a unique `CFBundleIdentifier`, made from the profile's folder
+  (`…profile.work`, `…profile.work-chatgpt`), or LaunchServices treats
+  every applet as the same app;
 - a tinted icon, with the applet's bundled `Assets.car` removed, because it
   would otherwise override the icon of the running app;
 - a fresh ad-hoc signature after these edits.

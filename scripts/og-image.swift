@@ -75,7 +75,7 @@ func glyph(_ app: String, _ color: CGColor, side: Int) -> CGImage? {
 let lanes: [(num: String, app: String, name: String, color: UInt32, used: CGFloat)] = [
     ("01", "claude", "Personal", 0xF47369, 0.34),
     ("02", "claude", "Work", 0x4FA8F0, 0.72),
-    ("03", "chatgpt", "Work Research", 0x4FA8F0, 0.18),
+    ("03", "chatgpt", "Work", 0x4FA8F0, 0.18),
     ("04", "chatgpt", "Client Acme", 0xF2A93B, 0.51),
     ("05", "claude", "Studio", 0x3DBE7A, 0.09),
 ]

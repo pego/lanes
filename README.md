@@ -22,7 +22,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/window-both-dark.png">
-    <img src="docs/images/window-both-light.png" width="820" alt="The Lanes window: six profiles as numbered lanes, four Claude and two ChatGPT, each with its app's icon in its color and its usage; the ChatGPT lane Research is open, in the same azure as the Claude lane Work, showing a week of usage history">
+    <img src="docs/images/window-both-light.png" width="820" alt="The Lanes window: six profiles as numbered lanes, four Claude and two ChatGPT, each with its app's icon in its color and its usage; the ChatGPT lane Work is open, sharing its name and azure with the Claude lane Work, showing a week of usage history">
   </picture>
 </p>
 
@@ -126,7 +126,7 @@ whichever Claude happens to be running. ChatGPT's sign-in comes back to the
 window that started it on its own; its `codex://` links, such as the one
 that finishes connecting an app, are routed the same way as Claude's.
 
-<img src="docs/images/dock.png" width="288" alt="Four profiles in the Dock: Work in Claude and Research in ChatGPT, both azure, Studio in Claude, green, and Side Project in ChatGPT, pink">
+<img src="docs/images/dock.png" width="288" alt="Four profiles in the Dock: Work in Claude and Work in ChatGPT, both azure, Studio in Claude, green, and Side Project in ChatGPT, pink">
 
 <br clear="right">
 

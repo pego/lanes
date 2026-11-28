@@ -42,22 +42,37 @@ store: `orange` (Coral), `yellow` (Amber), `lime`, `green`, `teal`, `blue`
 (Azure), `purple` (Violet), `pink` and `red`. The palette's names work too:
 `lanes color work azure`.
 
+A name is unique within one app, so you can have a **Work** on Claude and
+a **Work** on ChatGPT. Then a command that isn't about one app doesn't
+guess: `lanes launch work` lists the choices. Say which with the app
+before the name, or with `--provider`:
+
+```sh
+lanes launch chatgpt:work
+lanes color work teal --provider chatgpt
+```
+
+`lanes claude work` and `lanes codex work` need neither: each takes its
+own app's Work. `lanes add work` without `--provider` means Claude, and
+asks when Work is only on ChatGPT.
+
 ## All commands
 
 | Command | What it does |
 |---|---|
-| `lanes add <name> [--color <c>] [--provider chatgpt]` | Creates a profile and its Spotlight launcher, and installs the watchdog. `--provider chatgpt` makes it a ChatGPT profile (the default is Claude). Running it again on an existing profile rebuilds the launcher and keeps the color unless you pass a new one. |
-| `lanes launch <name>` | Launches the profile from its own clone of Claude.app or ChatGPT.app, or focuses it if it's already running. |
+| `lanes add <name> [--color <c>] [--provider chatgpt]` | Creates a profile and its Spotlight launcher, and installs the watchdog. `--provider chatgpt` makes it a ChatGPT profile (the default is Claude). Another app's profile of the same name is no conflict. Running it again on an existing profile of that app rebuilds the launcher and keeps the color unless you pass a new one. |
+| `lanes launch <name> [--provider <p>]` | Launches the profile from its own clone of Claude.app or ChatGPT.app, or focuses it if it's already running. With the name on two apps, give `chatgpt:<name>` or `--provider`. |
 | `lanes launch --best [--provider chatgpt]` | Launches the Claude profile (or, with `--provider chatgpt`, the ChatGPT profile) with the most headroom in its first limit. A profile whose second limit is used up is skipped, unless they all are. |
 | `lanes usage --statusline [<name>]` | One line of usage for Claude Code's status line. See [below](#claude-code-in-the-terminal). |
 | `lanes usage [--json]` | The latest usage per profile, as last loaded by the menu bar app. `●` marks running profiles. Per-model weekly limits (such as Opus) are listed under their profile, followed by a warning for any limit on pace to run out before it resets. |
-| `lanes history [<name>] [--days N] [--json]` | The usage readings behind the drawer's chart, one every ten minutes, for up to 30 days: every profile, or just one. CSV by default, times in UTC, JSON with `--json`. With Claude profiles only, the columns are `profile,time,five_hour,weekly`. Once a ChatGPT profile is in, they're `profile,time,limit1,window1,limit2,window2`, each limit followed by its window (`5h`, `7d`, `30d`). |
+| `lanes history [<name>] [--days N] [--json]` | The usage readings behind the drawer's chart, one every ten minutes, for up to 30 days: every profile, or just one. A name on two apps reads `Work · ChatGPT`. CSV by default, times in UTC, JSON with `--json`. With Claude profiles only, the columns are `profile,time,five_hour,weekly`. Once a ChatGPT profile is in, they're `profile,time,limit1,window1,limit2,window2`, each limit followed by its window (`5h`, `7d`, `30d`). |
 | `lanes claude <name> [--] [<args>]` | Runs Claude Code (`claude`) in this terminal on the profile's own config dir, the same one its Code and Cowork tabs use, so it shares their sign-in, settings and history. `--best` picks the profile with the most 5-hour room, and `default` runs it on your usual `~/.claude`. Every other argument goes to `claude`. Put a `--` before them if one would clash with Lanes' own arguments: `lanes claude work -- -p "…"`. A ChatGPT profile is refused. |
 | `lanes codex <name> [--] [<args>]` | Runs Codex (`codex`) in this terminal with the ChatGPT profile's own Codex home (`CODEX_HOME`), the one its app uses, so it shares the app's sign-in, settings and sessions. `--best` picks the ChatGPT profile with the most room, and `default` runs it on your usual `~/.codex`. Without a `codex` on the PATH it uses the copy inside ChatGPT.app. A Claude profile is refused. |
 | `lanes statusline [status \| on \| off] [<name>…]` | Shows, adds or removes Lanes' status line in Claude Code's settings, for every profile or the ones you name. See [The status line](#the-status-line). |
-| `lanes list` | Profiles, their data folders, and whether each launcher is in place. |
-| `lanes color <name> <color>` | Changes a profile's color. A running profile picks it up on its next launch. |
-| `lanes remove <name> [--keep-data \| --delete-data]` | Removes the launcher, and optionally the data folder. Without a flag, it asks. |
+| `lanes list [--refs]` | Profiles, their apps, their data folders, and whether each launcher is in place. `--refs` prints only what to type for each (`Work`, or `chatgpt:Work` when the name is on two apps). |
+| `lanes color <name> <color> [--provider <p>]` | Changes a profile's color. A running profile picks it up on its next launch. |
+| `lanes rename <name> <new name> [--provider <p>]` | Renames a profile, its launcher and its Dock app. Its data folder stays as it is, so its sign-in, chats and history come along. Quit the profile first. |
+| `lanes remove <name> [--keep-data \| --delete-data] [--provider <p>]` | Removes the launcher, and optionally the data folder. Without a flag, it asks. |
 | `lanes doctor [--fix] [--tsv]` | Checks what Lanes depends on: Claude Desktop (and ChatGPT, when it has profiles), the app and its setup, the watchdog, Claude's Keychain item, each profile's launcher and sign-in, and how fresh usage is. Says how to fix what's off; `--fix` repairs what it can from the Terminal (setup, watchdog, missing launchers). Exits 1 when something failed. `--tsv` prints `status, id, title, detail, fix` per line, as **Settings → Status** reads it. It never asks for the Keychain password. |
 | `lanes watchdog [install \| uninstall \| status]` | Manages the LaunchAgent that puts profiles back on their own data after an update relaunches them. `status` also lists any strays. |
 | `lanes watch [--once]` | What the watchdog runs every three seconds. |
