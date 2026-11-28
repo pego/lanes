@@ -64,8 +64,8 @@ limit will run out first: *Used up ~15:40 at this pace*.
 
 <p>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
-    <img src="docs/images/menu-light.png" width="330" align="right" alt="The Lanes menu bar panel: the profile with the most room on top, then every profile's usage">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-both-dark.png">
+    <img src="docs/images/menu-both-light.png" width="330" align="right" alt="The Lanes menu bar panel: a most-room card for Claude and one for ChatGPT, then every profile's usage, grouped by app">
   </picture>
 </p>
 

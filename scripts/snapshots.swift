@@ -41,6 +41,15 @@ enum Snapshots {
                 write(framed(sheet, radius: 12, trafficLights: false, dark: dark), to: "\(out)/new-profile-\(suffix).png")
 
                 write(menuBarStrip(store: store, dark: dark), to: "\(out)/menubar-\(suffix).png")
+
+                // The same, with two ChatGPT lanes next to the Claude ones.
+                let both = bothStore()
+                let bothWindow = render(LanesWindow(store: both, expanded: "Research"),
+                                        size: CGSize(width: 860, height: 990), appearance: appearance)
+                write(framed(bothWindow, radius: 12, trafficLights: true, dark: dark), to: "\(out)/window-both-\(suffix).png")
+                let bothPanel = render(MenuPanel(store: both).background(panelBackground(dark)),
+                                       size: nil, appearance: appearance)
+                write(framed(bothPanel, radius: 14, trafficLights: false, dark: dark), to: "\(out)/menu-both-\(suffix).png")
             }
         }
     }
@@ -76,6 +85,29 @@ enum Snapshots {
             "Work": history(peak: 92, weekNow: 63, seed: 2),
             "Studio": history(peak: 30, weekNow: 12, seed: 3),
         ]
+        return s
+    }
+
+    // The sample store plus a ChatGPT Plus lane (5 hours and a week) and a
+    // Free one (30 days), for the images that show both apps.
+    @MainActor static func bothStore() -> ProfileStore {
+        let s = sampleStore()
+        let now = Date()
+        let dir = NSHomeDirectory() + "/Library/Application Support/Lanes/profiles/"
+        s.profiles += [
+            Profile(name: "Research", dataDir: dir + "Research", colorName: "teal", providerID: "chatgpt"),
+            Profile(name: "Side Project", dataDir: dir + "Side Project", colorName: "pink", providerID: "chatgpt"),
+        ]
+        s.running.insert("Research")
+        s.usage["Research"] = Usage(limits: [
+            UsageLimit(key: "primary", label: "5 hours", used: 18, reset: now + 2 * 3600 + 20 * 60, window: 18000),
+            UsageLimit(key: "secondary", label: "Week", used: 33, reset: now + 4 * 86400 + 3 * 3600, window: UsageLimit.week),
+        ])
+        s.usage["Side Project"] = Usage(limits: [
+            UsageLimit(key: "primary", label: "30 days", used: 40, reset: now + 10 * 86400, window: 30 * 86400),
+        ])
+        s.history["Research"] = history(peak: 45, weekNow: 33, seed: 4)
+            .map { UsageSample(t: $0.t, h: $0.h, w: $0.w, hWindow: 18000, wWindow: UsageLimit.week) }
         return s
     }
 

@@ -132,7 +132,9 @@ scripts/snapshots.sh            # renders into docs/images
 The README's screenshots are rendered, not captured. `scripts/snapshots.swift`
 compiles the app's views with sample profiles (Default, Work, Studio,
 Personal) and draws the window, the panel, the new-profile sheet and the
-menu bar icon, each in light and dark mode. It never reads real
+menu bar icon, each in light and dark mode, plus the window and the panel
+again with two ChatGPT lanes (Research, Side Project) as `window-both-*`
+and `menu-both-*`. It never reads real
 profiles or calls the network, and the pictures never show anyone's real
 account. Run it after any visual change.
 
