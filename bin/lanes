@@ -484,17 +484,36 @@ has_custom_icon() {
   [[ -f "$1/Icon"$'\r' ]]
 }
 
+# The data dir an instance runs on, given the args after its --user-data-dir=:
+# the longest of the profile folders (plus any extra candidates passed) that
+# the args are or start with, followed by another flag (" -"). ps joins argv
+# with spaces, so a running "Client Acme" also starts with ".../Client ":
+# requiring a flag next keeps it from matching "Client" even once its own
+# folder is gone, and the longest match settles anything left. "Work" never
+# matches "Workshop". Mirrors refreshRunning in app/Lanes.swift.
+owning_data_dir() {
+  local args="$1" d best=""
+  shift
+  for d in "$PROFILES_DIR"/*(N/) "$@"; do
+    if [[ "$args" == "$d" || "$args" == "$d -"* ]] && (( ${#d} > ${#best} )); then
+      best="$d"
+    fi
+  done
+  print -r -- "$best"
+}
+
 # PID of the main Claude process using this data dir (any bundle — original
 # or clone), empty when not running. The trailing `|| true` matters: under
 # `set -euo pipefail` a no-match grep (exit 1) would otherwise kill the
 # whole script at the call site's assignment.
 instance_pid() {
-  # The whole path, not a prefix: "Work" must not match a running "Workshop".
-  local line flag="--user-data-dir=$1" exe
+  # The whole path, not a prefix (see owning_data_dir), of the app this
+  # profile runs.
+  local line exe
   exe="/Contents/MacOS/$(provider_value "$(named_provider_of_profile "$1")" executable) "
   ps -axo pid=,command= 2>/dev/null | while IFS= read -r line; do
-    [[ "$line" == *"$exe"* && "$line" != *Helper* ]] || continue
-    [[ "$line" == *"$flag" || "$line" == *"$flag "* ]] || continue
+    [[ "$line" == *"$exe"* && "$line" != *Helper* && "$line" == *" --user-data-dir="* ]] || continue
+    [[ "$(owning_data_dir "${line#* --user-data-dir=}" "$1")" == "$1" ]] || continue
     line="${line##[[:space:]]#}"
     print -- "${line%% *}"
     break
@@ -571,7 +590,14 @@ adopt_strays() {
     for i in {1..30}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
     kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
     sleep 1
-    launch_profile "$display" || true
+    # A subshell: this loop runs in the current shell, so an `err` in
+    # launch_profile (e.g. a root-owned clone) would exit the whole script,
+    # aborting the launch of an unrelated profile or the watch loop. Run as
+    # a job and collected with wait, not `( … ) || warn`: zsh turns errexit
+    # off for everything left of `||`, so a failing step would not stop
+    # launch_profile. stdin from /dev/null: the loop reads stray_pids from it.
+    ( launch_profile "$display" ) </dev/null &
+    wait $! || warn "Couldn't re-home '$display'."
   done
 }
 
@@ -730,15 +756,34 @@ bundle_script() {
 # the manager brings all of them to this version so an update never leaves
 # an old copy behind. Launchers whose profile has no launcher (removed with
 # --keep-data) stay removed.
+#
+# An app (Claude.app, ChatGPT.app) is only needed for its launchers: Lanes
+# may be installed before Claude Desktop, or next to ChatGPT alone, and the
+# watchdog and helper must still be set up then. LAUNCHERS_SKIPPED tells
+# cmd_setup not to record this run as done, and LAUNCHER_APPS_MISSING which
+# apps it waits for.
 sync_install() {
   local d display provider app
-  find_claude_app >/dev/null
+  typeset -g LAUNCHERS_SKIPPED=0
+  typeset -gA launcher_app=()
+  typeset -ga LAUNCHER_APPS_MISSING=()
   for d in "$PROFILES_DIR"/*(N/); do
     display="${d:t}"
     [[ -d "$(launcher_of_profile "$display")" ]] || continue
     provider=$(named_provider_of_profile "$d")
-    # Another app gone (uninstalled ChatGPT) leaves its launchers as they are.
-    app=$(find_provider_app "$provider" 2>/dev/null) || { warn "$(provider_value "$provider" name).app not found; '$display' launcher left as it is."; continue }
+    # Each app is looked up once, and only when a launcher needs it. One
+    # that's missing (not installed yet, or uninstalled) leaves its
+    # launchers as they are; the next setup retries them.
+    if [[ -z "${launcher_app[$provider]+x}" ]]; then
+      launcher_app[$provider]=$(find_provider_app "$provider" 2>/dev/null) || launcher_app[$provider]=""
+      if [[ -z "${launcher_app[$provider]}" ]]; then
+        warn "$(provider_value "$provider" name).app not found; its launchers not refreshed. Opening Lanes again after installing it does it."
+        LAUNCHERS_SKIPPED=1
+        LAUNCHER_APPS_MISSING+=("$provider")
+      fi
+    fi
+    app="${launcher_app[$provider]}"
+    [[ -n "$app" ]] || continue
     build_launcher "$(slugify "$display")" "$display" "$(color_of_profile "$d")" "$app" "$provider"
   done
   install_watchdog --quiet --restart
@@ -749,22 +794,47 @@ sync_install() {
 
 # ---- commands ---------------------------------------------------------------
 
+# The command that (re)creates a profile's launcher, for hints. A "Default"
+# profile made before lanes add refused that name can't be re-added as is: it
+# has to be renamed first, and lanes add then picks up its data folder.
+# $3: the profile's app, when it isn't Claude.
+add_hint() {
+  local raw="$1" display="$2" p="${3:-claude}" flag=""
+  [[ "$p" == claude ]] || flag=" --provider $p"
+  if [[ "$display" == "Default" ]]; then
+    print -r -- "mv \"$PROFILES_DIR/Default\" \"$PROFILES_DIR/<New Name>\" && lanes add$flag \"<new name>\""
+  else
+    print -r -- "lanes add$flag -- ${(q-)raw}"
+  fi
+}
+
 cmd_add() {
-  local raw="${1:-}" color="" want=""
-  local usage="Usage: lanes add <name> [--color <color>] [--provider claude|chatgpt]   (e.g. lanes add personal --color blue)"
-  [[ -n "$raw" ]] || err "$usage"
-  shift
+  local usage="Usage: lanes add [--color <color>] [--provider claude|chatgpt] [--] <name>   (e.g. lanes add personal --color blue)"
+  local color="" want=""
+  # The name may come as several words (lanes add client acme): join them,
+  # rather than silently keeping the first one. Everything after `--` is name,
+  # so the app and the chooser can pass a typed name like "-work" as is.
+  local -a words=()
   while (( $# )); do
     case "$1" in
-      --color)    [[ -n "${2:-}" ]] || err "$usage"; color="$2"; shift 2 ;;
-      --provider) [[ -n "${2:-}" ]] || err "$usage"; want="$2"; shift 2 ;;
-      *) err "$usage" ;;
+      --)         shift; words+=("$@"); break ;;
+      --color)    [[ -n "${2:-}" ]] || err "--color needs a value. Available: ${(k)HUES}"
+                  color="$2"; shift 2 ;;
+      --provider) [[ -n "${2:-}" ]] || err "--provider needs a value. Available: ${PROVIDERS}"
+                  want="$2"; shift 2 ;;
+      -*)         err "Unknown option '$1'. $usage   (a name starting with '-' goes after --)" ;;
+      *)          words+=("$1"); shift ;;
     esac
   done
+  local raw="${(j: :)words}"
+  [[ -n "$raw" ]] || err "$usage"
   local slug display data_dir app_path claude_app provider
   slug=$(slugify "$raw")
   [[ -n "$slug" ]] || err "Name must contain at least one letter or digit."
   display=$(displayify "$slug")
+  # Same rule as the app's Add sheet: "Default" is the main install everywhere
+  # (the app, usage.tsv, lanes launch --best), so a profile can't take it.
+  [[ "$display" != "Default" ]] || err "\"Default\" is your main Claude or ChatGPT install. Pick another name."
   data_dir="$PROFILES_DIR/$display"
   # A profile keeps the app it was made for: its data folder is that app's.
   provider=$(provider_of_profile "$data_dir")
@@ -882,7 +952,7 @@ on addProfile()
 	set rawName to text returned of dlg
 	if rawName is "" then return
 	try
-		do shell script lanesCommand() & " add " & quoted form of rawName
+		do shell script lanesCommand() & " add -- " & quoted form of rawName
 	on error msg
 		display alert "Could not create profile" message msg as critical
 		return
@@ -932,7 +1002,10 @@ launch_profile() {
   local display data_dir color clone claude_app pid tool provider
   display=$(displayify "$(slugify "$raw")")
   data_dir="$PROFILES_DIR/$display"
-  [[ -d "$data_dir" ]] || err "Profile '$display' not found. Create it with: lanes add $raw"
+  [[ -d "$data_dir" ]] || {
+    [[ "$display" != "Default" ]] || err "\"Default\" is your main Claude, not a profile. Open Claude itself."
+    err "Profile '$display' not found. Create it with: $(add_hint "$raw" "$display")"
+  }
   # A profile for an app this Lanes doesn't know (written by a newer one)
   # is never started as Claude: its data folder isn't Claude's.
   provider=$(provider_of_profile "$data_dir")
@@ -966,12 +1039,20 @@ cmd_launch() {
   # chooser. Re-homes any stray clone first so a post-update relaunch can't
   # keep serving the default account under a profile's name.
   local raw="${1:-}" provider=claude
-  [[ -n "$raw" ]] || err "Usage: lanes launch <name> | lanes launch --best [--provider <provider>]"
+  local usage="Usage: lanes launch <name> | lanes launch --best [--provider <provider>]"
+  [[ -n "$raw" ]] || err "$usage"
   if [[ "$raw" == "--best" ]]; then
-    if [[ "${2:-}" == "--provider" ]]; then
-      provider="${3:-}"
+    if (( $# > 1 )); then
+      [[ "$2" == "--provider" && $# -eq 3 ]] || err "$usage"
+      provider="$3"
       provider_known "$provider" || err "Unknown provider '$provider'. Available: ${PROVIDERS}"
     fi
+  elif (( $# > 1 )); then
+    # Suggest quoting only when every argument looks like part of a name.
+    [[ -z "${(M)@:#-*}" ]] || err "$usage"
+    err "Too many arguments. Quote a name with spaces: lanes launch \"${(j: :)@}\""
+  fi
+  if [[ "$raw" == "--best" ]]; then
     raw=$(best_profile "$provider") ||
       err "No usage data to choose from. Open the Lanes app (menu bar) so it can load usage."
     info "Most free: $raw"
@@ -1546,6 +1627,14 @@ cmd_watch() {
   done
 }
 
+# For values written into a plist by hand: a checkout under ~/code/R&D would
+# otherwise produce a plist launchctl refuses to load.
+xml_escape() {
+  local s="$1"
+  s="${s//&/&amp;}"; s="${s//</&lt;}"; s="${s//>/&gt;}"
+  print -r -- "$s"
+}
+
 # Installs/removes the LaunchAgent that runs `lanes watch`. Idempotent: rewrites
 # and reloads only when the plist content changed or the agent isn't loaded;
 # --restart also restarts an up-to-date agent.
@@ -1557,11 +1646,11 @@ install_watchdog() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>Label</key><string>$WATCH_LABEL</string>
+	<key>Label</key><string>$(xml_escape "$WATCH_LABEL")</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/zsh</string>
-		<string>$SCRIPT_PATH</string>
+		<string>$(xml_escape "$SCRIPT_PATH")</string>
 		<string>watch</string>
 	</array>
 	<key>RunAtLoad</key><true/>
@@ -1579,9 +1668,16 @@ EOF
     return 0
   fi
   mkdir -p "${WATCH_PLIST:h}"
-  (( loaded )) && launchctl bootout "gui/$(id -u)/$WATCH_LABEL" 2>/dev/null
+  (( loaded )) && { launchctl bootout "gui/$(id -u)/$WATCH_LABEL" 2>/dev/null || true }
   mv "$tmp" "$WATCH_PLIST"
-  launchctl bootstrap "gui/$(id -u)" "$WATCH_PLIST"
+  # Right after a bootout, bootstrap often fails ("5: Input/output error")
+  # while the old job is still going away: retry for a few seconds.
+  local i out
+  for i in {1..10}; do
+    out=$(launchctl bootstrap "gui/$(id -u)" "$WATCH_PLIST" 2>&1) && break
+    (( i < 10 )) || err "Couldn't load the watchdog (launchctl bootstrap gui/$(id -u) $WATCH_PLIST): ${out:-no output}"
+    sleep 0.5
+  done
   [[ "$quiet" == "--quiet" ]] || ok "Watchdog installed: $WATCH_PLIST (runs: lanes watch)"
 }
 
@@ -1610,7 +1706,10 @@ cmd_watchdog() {
 }
 
 cmd_color() {
-  local raw="${1:-}" color="${2:-}"
+  # The color is the last word and the name is everything before it, so
+  # lanes color client acme blue works like lanes color "client acme" blue.
+  local raw="" color=""
+  (( $# >= 2 )) && { raw="${(j: :)@[1,-2]}"; color="${@[-1]}" }
   [[ -n "$raw" && -n "$color" ]] || err "Usage: lanes color <name> <color>   Available: ${(k)HUES}"
   [[ -n "${HUES[$color]+x}" ]] || err "Unknown color '$color'. Available: ${(k)HUES}"
   local display data_dir app_path claude_app
@@ -1631,7 +1730,7 @@ cmd_color() {
     /usr/bin/touch "$app_path"
     ok "Launcher icon updated. (Finder/Dock may take a moment to refresh.)"
   else
-    info "No launcher found; run 'lanes add $raw' to create one with this color."
+    info "No launcher found; create one with this color: $(add_hint "$raw" "$display" "$provider")"
   fi
 
   local clone
@@ -1794,16 +1893,34 @@ cmd_setup() {
   # copy that vanishes on quit; the watchdog would point at nothing.
   [[ "$SCRIPT_PATH" != */AppTranslocation/* ]] ||
     err "Move Lanes to your Applications folder, then open it again."
-  local stamp="$CACHE_DIR/setup" want="$LANES_VERSION $SCRIPT_PATH"
-  [[ "${1:-}" == "--if-needed" && "$(cat "$stamp" 2>/dev/null)" == "$want" ]] && return 0
+  local stamp="$CACHE_DIR/setup" want="$LANES_VERSION $SCRIPT_PATH" have
+  have=$(cat "$stamp" 2>/dev/null) || true
+  if [[ "${1:-}" == "--if-needed" ]]; then
+    [[ "$have" == "$want" ]] && return 0
+    # Done except the launchers, which wait for their apps ("launchers-pending
+    # claude chatgpt"): until one shows up there is nothing to redo (no
+    # watchdog restart on every launch).
+    if [[ "$have" == "$want launchers-pending"* ]]; then
+      local p waiting=1
+      for p in ${=${have#"$want launchers-pending"}}; do
+        provider_known "$p" && find_provider_app "$p" >/dev/null 2>&1 && waiting=0
+      done
+      (( waiting )) && return 0
+    fi
+  fi
   sync_install
   mkdir -p "$CACHE_DIR"
-  print -- "$want" > "$stamp"
+  if (( LAUNCHERS_SKIPPED )); then
+    print -- "$want launchers-pending ${LAUNCHER_APPS_MISSING[*]}" > "$stamp"   # the next launch checks for those apps
+  else
+    print -- "$want" > "$stamp"
+  fi
 }
 
 # The latest released version, read from where releases/latest redirects
 # (…/releases/tag/v1.2.3): no API, no token, no rate limit worth noting.
-# LANES_LATEST overrides it (tests).
+# LANES_LATEST overrides it: tests, and the app's updater, which passes the
+# version it saw so the script installs that one and no other.
 latest_version() {
   [[ -n "${LANES_LATEST:-}" ]] && { print -- "$LANES_LATEST"; return 0 }
   local loc
@@ -1894,17 +2011,34 @@ cmd_update() {
   local running=0
   quit_app "$app" && running=1
 
-  mv "$app" "$tmp/old" || err "Couldn't move the old Lanes aside."
+  # From here on the app is quit: a failed swap must reopen the old one, or
+  # the app's own updater leaves Lanes gone from the menu bar.
+  local reopen=0
+  if (( running || relaunch )) && [[ -z "${LANES_NO_OPEN:-}" ]]; then reopen=1; fi
+  # The ✗ line goes to update.log before the reopened app reads it.
+  if ! mv "$app" "$tmp/old"; then
+    print -u2 -- "✗ Couldn't move the old Lanes aside."
+    (( reopen )) && open "$app"
+    exit 1
+  fi
   if ! mv "$new" "$app"; then
-    mv "$tmp/old" "$app"
-    err "Couldn't install the new Lanes; the old one is back in place."
+    if mv "$tmp/old" "$app"; then
+      print -u2 -- "✗ Couldn't install the new Lanes; the old one is back in place."
+      (( reopen )) && open "$app"
+      exit 1
+    fi
+    # Neither is in place: keep the old bundle (the EXIT trap would delete
+    # it) and say where it is. Not reopened from there: setup would point
+    # the watchdog and launchers at a temporary folder.
+    trap - EXIT
+    err "Couldn't install the new Lanes or put the old one back. It is at $tmp/old; move it to $app."
   fi
   ok "Lanes updated to $latest."
 
   # The new version's lanes points launchers and the watchdog at itself.
   zsh "$app/Contents/Resources/lanes" setup --if-needed >/dev/null 2>&1 ||
     warn "Refreshing launchers failed; opening Lanes retries it."
-  if (( running || relaunch )) && [[ -z "${LANES_NO_OPEN:-}" ]]; then open "$app"; fi
+  if (( reopen )); then open "$app"; fi
   return 0
 }
 
@@ -2091,6 +2225,9 @@ cmd_list() {
 cmd_remove() {
   local raw="${1:-}" mode="${2:-}"
   [[ -n "$raw" ]] || err "Usage: lanes remove <name> [--keep-data|--delete-data]"
+  # `lanes remove client acme` must not remove "Client"'s launcher.
+  [[ $# -le 2 && ( -z "$mode" || "$mode" == --keep-data || "$mode" == --delete-data ) ]] ||
+    err "Usage: lanes remove <name> [--keep-data|--delete-data]   (quote a name with spaces: \"client acme\")"
   local display data_dir app_path
   display=$(displayify "$(slugify "$raw")")
   data_dir="$PROFILES_DIR/$display"
@@ -2118,7 +2255,7 @@ cmd_remove() {
           rm -rf "$data_dir"
           ok "Deleted $data_dir"
         else
-          info "Data folder kept. Re-create the launcher later with: lanes add $raw"
+          info "Data folder kept. Re-create the launcher later with: $(add_hint "$raw" "$display" "$(provider_of_profile "$data_dir")")"
         fi
         ;;
     esac
@@ -2133,7 +2270,8 @@ lanes — every Claude account in its own lane
 PROFILES
   lanes add <name> [--color <c>] [--provider chatgpt]
                                    Create a profile and its Spotlight launcher
-                                   (lanes add "client acme" makes "Client Acme");
+                                   (lanes add client acme makes "Client Acme";
+                                   lanes add -- -work for a name starting with -);
                                    --provider chatgpt: a ChatGPT profile
   lanes launch <name>              Launch it, or bring it forward if running
   lanes launch --best [--provider chatgpt]
