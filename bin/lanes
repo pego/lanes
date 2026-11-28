@@ -1040,6 +1040,53 @@ cmd_claude() {
   exec env "$(provider_value claude config_env)=$cfg" "$cli" "$@"
 }
 
+# The terminal Codex: PATH first, then where its installers put it, then the
+# copy ChatGPT.app carries inside it.
+find_codex_cli() {
+  local c app
+  c=$(whence -p codex 2>/dev/null) && { print -- "$c"; return 0 }
+  for c in "$HOME/.local/bin/codex" /opt/homebrew/bin/codex /usr/local/bin/codex; do
+    [[ -x "$c" ]] && { print -- "$c"; return 0 }
+  done
+  for app in "${(@f)$(provider_value chatgpt apps)}"; do
+    c="$app/Contents/Resources/codex-cli/bin/codex"
+    [[ -x "$c" ]] && { print -- "$c"; return 0 }
+  done
+  return 1
+}
+
+# `lanes codex <name>`: the Codex CLI on a ChatGPT profile's own Codex home
+# (CODEX_HOME), so it shares that profile's sign-in, settings and sessions,
+# and never the default ~/.codex. Mirrors `lanes claude`.
+cmd_codex() {
+  local raw="${1:-}" display cli
+  [[ -n "$raw" ]] || err "Usage: lanes codex <name> | --best [-- <codex args>]"
+  shift
+  [[ "${1:-}" == "--" ]] && shift
+  cli=$(find_codex_cli) ||
+    err "Codex isn't installed. Get it with: npm install -g @openai/codex (or install ChatGPT from $(provider_value chatgpt download))"
+  if [[ "$raw" == "--best" ]]; then
+    display=$(best_profile chatgpt) ||
+      err "No ChatGPT usage data to choose from. Open the Lanes app (menu bar) so it can load usage."
+  else
+    display=$(displayify "$(slugify "$raw")")
+  fi
+  # Status goes to stderr so `lanes codex work exec "…" > out.txt` stays clean.
+  if [[ "$display" == "Default" && ! -d "$PROFILES_DIR/Default" ]]; then
+    print -u2 -- "ℹ Codex on Default (~/.codex)"
+    exec env -u CODEX_HOME "$cli" "$@"
+  fi
+  local data_dir="$PROFILES_DIR/$display" home
+  [[ -d "$data_dir" ]] || err "Profile '$display' not found. Create it with: lanes add $raw --provider chatgpt"
+  [[ "$(provider_of_profile "$data_dir")" == chatgpt ]] ||
+    err "Profile '$display' runs $(provider_value "$(named_provider_of_profile "$data_dir")" name), not ChatGPT: lanes codex runs Codex on ChatGPT profiles only (for Claude Code: lanes claude $raw)."
+  # The Codex home the profile's ChatGPT uses.
+  home="$data_dir/$(provider_value chatgpt config_dir)"
+  mkdir -p "$home"
+  print -u2 -- "ℹ Codex on $display"
+  exec env "$(provider_value chatgpt config_env)=$home" "$cli" "$@"
+}
+
 # The `lanes` to write into settings files: the app's own copy, which stays
 # at the same path across updates, rather than a repo checkout or a launcher's.
 stable_lanes_path() {
@@ -2142,6 +2189,9 @@ PROFILES
   lanes claude <name> [-- <args>]  Run Claude Code in this terminal on the Claude
                                    profile's own config (--best: the one with the
                                    most room)
+  lanes codex <name> [-- <args>]   Run Codex in this terminal on the ChatGPT
+                                   profile's own Codex home (--best: the one with
+                                   the most room)
   lanes list                       Profiles and launcher health
   lanes color <name> <c>           Recolor its Dock tile and launcher
                                    (orange red yellow green teal blue purple pink)
@@ -2186,6 +2236,7 @@ case "${1:-help}" in
   add)     shift; cmd_add "$@" ;;
   launch)  shift; cmd_launch "$@" ;;
   claude)  shift; cmd_claude "$@" ;;
+  codex)   shift; cmd_codex "$@" ;;
   statusline) shift; cmd_statusline "$@" ;;
   whats-new) shift; cmd_whats_new "$@" ;;
   watch)   shift; cmd_watch "$@" ;;

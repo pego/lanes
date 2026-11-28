@@ -62,6 +62,29 @@ check "provider: lanes claude refuses a ChatGPT profile" sh -c '! HOME="$1" PATH
 printf 'Gpt\tteal\t0\t1\t\t1\t\t\t\t\t\t\tchatgpt\t18000\t604800\n' >> "$cli_home/Library/Application Support/Lanes/usage.tsv"
 check "provider: --best stays on Claude profiles" cli_says "$work_cfg " claude --best
 check "provider: ChatGPT clones get their own data and no self-update" sh -c 'out=$(zsh -c "source <(sed -n \"/^provider_launch_env()/,/^}/p\" bin/lanes); provider_launch_env chatgpt /p/Gpt; provider_launch_env claude /p/Work"); [ "$out" = "$(printf "CODEX_ELECTRON_USER_DATA_PATH=/p/Gpt\nCODEX_SPARKLE_ENABLED=false")" ]'
+# `lanes codex`: Codex on a ChatGPT profile's own Codex home, like `lanes claude`.
+print -r -- '#!/bin/sh
+echo "${CODEX_HOME-unset} $*"' > "$cli_home/bin/codex"
+chmod +x "$cli_home/bin/codex"
+gpt_home="$profiles_dir/Gpt/codex-home"
+check "codex: runs on the profile's Codex home" cli_says "$gpt_home exec hi" codex gpt -- exec hi
+check "codex: passes args without --" cli_says "$gpt_home --version" codex gpt --version
+check "codex: --best picks the roomiest ChatGPT profile" cli_says "$gpt_home " codex --best
+check "codex: default clears CODEX_HOME" sh -c 'CODEX_HOME=/x HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes codex default 2>/dev/null | grep -qx "unset "' _ "$cli_home"
+check "codex: refuses a Claude profile" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes codex work 2>"$1/err" && grep -q "runs Claude, not ChatGPT" "$1/err"' _ "$cli_home"
+check "codex: unknown profile fails" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes codex ghost' _ "$cli_home"
+check "codex: no profile prints its usage" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes codex 2>"$1/err" && grep -q "Usage: lanes codex <name>" "$1/err"' _ "$cli_home"
+rm "$cli_home/bin/codex"
+# Without one on PATH: ChatGPT.app's own copy, else how to get it.
+bundled=""
+for a in /Applications/ChatGPT.app "$HOME/Applications/ChatGPT.app"; do
+  [[ -x "$a/Contents/Resources/codex-cli/bin/codex" ]] && { bundled="$a/Contents/Resources/codex-cli/bin/codex"; break }
+done
+if [[ -n "$bundled" ]]; then
+  check "codex: falls back to ChatGPT.app's copy" sh -c '[ "$(HOME="$1" PATH=/usr/bin:/bin zsh -c "source <(sed -n \"/^provider_value()/,/^}/p;/^find_codex_cli()/,/^}/p\" bin/lanes); find_codex_cli")" = "$2" ]' _ "$cli_home" "$bundled"
+else
+  check "codex: says how to install it" sh -c '! HOME="$1" PATH=/usr/bin:/bin zsh bin/lanes codex gpt 2>"$1/err" && grep -q "npm install -g @openai/codex" "$1/err"' _ "$cli_home"
+fi
 rm -rf "$profiles_dir/Gpt" "$cli_home/err"
 # Other windows than Claude's are labeled by their window, in the status
 # line, run-out notes and history; Claude's output stays as it was.
