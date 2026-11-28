@@ -20,11 +20,15 @@ Only the app reads it; GitHub and the website drop comments.
 _2026-11-28_
 <!-- try: copy lanes add research --provider chatgpt | copy lanes codex --best -->
 
-Lanes now runs ChatGPT accounts too, each in its own lane next to your Claude ones.
+Lanes now runs ChatGPT accounts too, each in its own lane next to your Claude ones, and every lane says at a glance whose account it is and which app it runs.
 
-- **ChatGPT profiles**: with the ChatGPT app installed, **New Profile** asks which app the lane is for. A ChatGPT lane gets its own login, chats, connectors and Codex home, a launcher such as "ChatGPT Research", and its icon on a plate of the lane's color. From the Terminal: `lanes add research --provider chatgpt`.
+- **ChatGPT profiles**: with the ChatGPT app installed, **New Profile** asks which app the lane is for. A ChatGPT lane gets its own login, chats, connectors and Codex home, a launcher such as "ChatGPT Research", and its icon in the lane's color. From the Terminal: `lanes add research --provider chatgpt`.
 - **ChatGPT usage**: each lane shows its plan's limits, 5-hour and weekly on Plus or 30 days on Free, read from chatgpt.com with the profile's own sign-in. Lanes only reads that sign-in and never renews it; a lane that hasn't been opened for a while says *Sign-in expired* until you open it. Offline, it shows the last limits the app logged itself.
 - **One menu for both apps**: with Claude and ChatGPT lanes, the menu bar panel groups them by app, with a most-room card for each. Alerts point to the roomiest lane of the same app, and ⌥⌘B stays on Claude. The menu bar icon fills each lane to its shortest limit and names it honestly for VoiceOver.
+- **Color is who, the badge is which app**: every row in the window, the menu bar panel and the widget shows the lane's app as the icon it wears in the Dock, in the lane's color. A ChatGPT lane is told from a Claude one at a glance, and the two can share a color when they're the same person's.
+- **Lanes' own palette**: Coral, Amber, Lime (new), Green, Teal, Azure, Violet, Pink and Red. Existing profiles keep their color under its new name: orange is Coral, yellow Amber, blue Azure, purple Violet. The CLI takes either name. Near a limit, a meter also shows a mark, so an Amber or Coral lane still reads as a warning.
+- **One icon for every app**: Claude's icon is no longer hue-shifted. Like ChatGPT's, its plate takes the exact lane color and its glyph stays white. Your lanes' icons change appearance once, the next time each one launches; the Default profile's never changes.
+- **A new welcome**: the first launch starts from your apps. It checks for Claude and ChatGPT, creates your first lane (a color and an app), asks for the Keychain only when Claude is there, and shows where usage and the most room per app live.
 - **Links for ChatGPT too**: `codex://` links, such as the one that finishes connecting an app, go to the ChatGPT lane they belong to, the same way Claude's sign-in links do.
 - **Codex on any account**: `lanes codex research` runs Codex in your terminal on that profile's own Codex home, and `lanes codex --best` picks the ChatGPT lane with the most room. Without a `codex` of your own, Lanes uses the one inside ChatGPT.app.
 - **Updates that follow your ChatGPT**: ChatGPT lanes never update themselves, which would land them on the wrong account. Each one catches up from your installed ChatGPT on its next launch.

@@ -1,6 +1,6 @@
 // Renders the README screenshots from sample data, in light and dark:
 // the window (one lane open), the menu bar panel, the new-profile sheet
-// and the menu bar glyph. Compiled with the app's sources by
+// and the menu bar glyph; and a few lanes' tiles in the Dock. Compiled with the app's sources by
 // scripts/snapshots.sh; never touches real profiles, usage or the network.
 
 import AppKit
@@ -51,6 +51,7 @@ enum Snapshots {
                                        size: nil, appearance: appearance)
                 write(framed(bothPanel, radius: 14, trafficLights: false, dark: dark), to: "\(out)/menu-both-\(suffix).png")
             }
+            write(dockStrip(bothStore()), to: "\(out)/dock.png")
         }
     }
 
@@ -95,7 +96,8 @@ enum Snapshots {
         let now = Date()
         let dir = NSHomeDirectory() + "/Library/Application Support/Lanes/profiles/"
         s.profiles += [
-            Profile(name: "Research", dataDir: dir + "Research", colorName: "teal", providerID: "chatgpt"),
+            // Work's color: the same person's account, in the other app.
+            Profile(name: "Research", dataDir: dir + "Research", colorName: "blue", providerID: "chatgpt"),
             Profile(name: "Side Project", dataDir: dir + "Side Project", colorName: "pink", providerID: "chatgpt"),
         ]
         s.running.insert("Research")
@@ -244,6 +246,34 @@ enum Snapshots {
                 g.draw(in: r)
             }
             x += g.size.width + gap
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return out
+    }
+
+    // A few lanes' tiles in the Dock: their apps' icons on plates in their
+    // colors, as the helper draws them, with the running dots.
+    @MainActor static func dockStrip(_ store: ProfileStore) -> NSBitmapImageRep {
+        let names = ["Work", "Research", "Studio", "Side Project"]
+        let tiles = names.compactMap { n in store.profiles.first { $0.name == n } }
+        let scale: CGFloat = 2, icon: CGFloat = 56, gap: CGFloat = 12, padX: CGFloat = 14
+        let width = padX * 2 + CGFloat(tiles.count) * icon + CGFloat(tiles.count - 1) * gap, height: CGFloat = 80
+        let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width * scale), pixelsHigh: Int(height * scale),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        out.size = CGSize(width: width, height: height)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: out)
+        NSColor(white: 0.5, alpha: 0.28).setFill()
+        NSBezierPath(roundedRect: CGRect(x: 0, y: 0, width: width, height: height), xRadius: 20, yRadius: 20).fill()
+        for (i, p) in tiles.enumerated() {
+            let x = padX + CGFloat(i) * (icon + gap)
+            tintedIcon(p.provider.icon, color: p.color, style: p.provider.iconStyle)
+                .draw(in: CGRect(x: x, y: 16, width: icon, height: icon))
+            if store.running.contains(p.id) {
+                NSColor(white: 0.15, alpha: 0.8).setFill()
+                NSBezierPath(ovalIn: CGRect(x: x + icon / 2 - 2, y: 5, width: 4, height: 4)).fill()
+            }
         }
         NSGraphicsContext.restoreGraphicsState()
         return out

@@ -57,11 +57,23 @@ Changing a signed app's icon file breaks its code signature. Keychain then
 stops handing over "Claude Safe Storage", and the profile is logged out.
 
 Lanes doesn't edit the bundle. It sets a **Finder custom icon**
-(`NSWorkspace.setIcon`), a hue-shifted copy of Claude's icon made with
-Core Image's `CIHueAdjust`. A Finder icon is metadata outside the code seal,
+(`NSWorkspace.setIcon`): the app's icon with its plate repainted in the
+lane's color and its glyph left as it is. Every app's icon is a plate in
+one color with a glyph in another (Claude's a coral plate with a white
+glyph, ChatGPT's a white plate with a dark one), so one recolor serves
+them all: each pixel is placed on the line between the icon's plate color
+and its glyph color, and redrawn at the same point between the lane color
+and the glyph color. The plate comes out the lane color exactly, and edges
+and shading stay clean. A Finder icon is metadata outside the code seal,
 so `codesign --verify` still passes and logins survive. The Dock honors it
-too. The window draws its lane icons with the same filter, so what you see
-in Lanes is exactly what you'll find in the Dock.
+too. The window draws its lane icons with the same code, so what you see in
+Lanes is exactly what you'll find in the Dock.
+
+Beside each clone, a small stamp records how its icon was drawn. When that
+changes (a new color, or a new way of drawing icons, as in 1.0), the clone
+is re-iconed on its next launch; launchers are redrawn when a new version
+of Lanes first opens. The Default profile is your own install, and Lanes
+never touches its icon.
 
 ### Launching
 
@@ -239,9 +251,9 @@ and never update themselves. When your installed ChatGPT updates, each
 profile's clone is cloned again on its next launch. The same rules as
 [above](#updates-only-move-forward) apply: a clone only ever moves forward.
 
-**Its icon sits on a plate.** ChatGPT's icon is monochrome, so a hue shift
-would do nothing. Lanes draws it on a plate of the profile's color instead,
-set as a Finder custom icon like Claude's, so the signature stays intact.
+**Its icon, in the lane's color.** ChatGPT's white plate takes the lane's
+color and its dark glyph stays dark, [the same way](#color-without-breaking-the-signature)
+as Claude's, set as a Finder custom icon so the signature stays intact.
 
 **Reading usage.** The numbers are the ones ChatGPT shows for Codex. Lanes
 reads the access token from the profile's `codex-home/auth.json` and calls

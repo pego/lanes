@@ -21,8 +21,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/window-dark.png">
-    <img src="docs/images/window-light.png" width="820" alt="The Lanes window: four profiles as numbered lanes, each with its 5-hour and weekly usage; the Work lane is open, showing a week of usage history and a forecast that its 5-hour limit runs out before it resets">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/window-both-dark.png">
+    <img src="docs/images/window-both-light.png" width="820" alt="The Lanes window: six profiles as numbered lanes, four Claude and two ChatGPT, each with its app's icon in its color and its usage; the ChatGPT lane Research is open, in the same azure as the Claude lane Work, showing a week of usage history">
   </picture>
 </p>
 
@@ -31,8 +31,8 @@ If you have more than one (work and personal, or one per client), you end
 up signing out and back in, or living in a browser tab.
 
 Lanes gives each account its own copy of the app. Each gets its own login,
-chats, settings and connectors, and its own colored icon in the Dock and
-Spotlight, and they all run at once, Claude and ChatGPT side by side. Each
+chats, settings and connectors, and its own icon in the Dock and Spotlight,
+and they all run at once, Claude and ChatGPT side by side. Each
 account also has its own usage limits, so Lanes keeps an eye on all of them
 from the menu bar and points you to the one with the most room.
 
@@ -42,7 +42,12 @@ from the menu bar and points you to the one with the most room.
 
 ### The track
 
-Each profile is a numbered lane, painted in its color. At a glance you see
+Each profile is a numbered lane with two marks. Its **color** says whose
+account it is (Work, Personal, a client), whatever app it runs: it paints
+the lane's edge, its meters and its icon's plate, so a Claude lane and a
+ChatGPT lane for the same work can share it. Its **badge** says which app:
+the app's own glyph on that plate, the icon you'll find in the Dock, on
+every row of the window, the menu and the widget. At a glance you see
 whether it's running, how much of its limits it has used, and when each one
 resets: Claude's **5-hour** and **weekly** limits, and ChatGPT's, which are
 5-hour and weekly on Plus and a single 30-day one on Free. Click a lane to open its drawer, which holds
@@ -106,10 +111,12 @@ has quit. Alerts have buttons: **Open** the profile with the most room,
   </picture>
 </p>
 
-Name it, pick one of eight colors and, if ChatGPT is installed, the app.
+Name it, pick the app if ChatGPT is installed, and one of Lanes' nine
+colors: Coral, Amber, Lime, Green, Teal, Azure, Violet, Pink and Red.
 You get a fresh, empty Claude called "Claude &lt;Name&gt;" (or ChatGPT called
 "ChatGPT &lt;Name&gt;"), with a launcher in Spotlight and a matching tile in
-the Dock. Claude's icon takes the color; ChatGPT's sits on a plate of it.
+the Dock: the app's icon with its plate in the lane's color and its glyph
+as it is, the same way for every app.
 
 Signing in works with other profiles open. Claude's login hands its token
 back over a `claude://` link, and Lanes catches it. With one profile
@@ -119,7 +126,7 @@ whichever Claude happens to be running. ChatGPT's sign-in comes back to the
 window that started it on its own; its `codex://` links, such as the one
 that finishes connecting an app, are routed the same way as Claude's.
 
-<img src="docs/images/dock.png" width="240" alt="Three running profiles in the Dock: pink, blue and green">
+<img src="docs/images/dock.png" width="288" alt="Four profiles in the Dock: Work in Claude and Research in ChatGPT, both azure, Studio in Claude, green, and Side Project in ChatGPT, pink">
 
 <br clear="right">
 

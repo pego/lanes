@@ -37,8 +37,10 @@ lanes remove work               # remove it; asks before touching its data
 
 Names are forgiving: `lanes add "client acme"` creates **Client Acme**, and
 its launcher is **Claude Client Acme** (**ChatGPT Client Acme** for a
-ChatGPT profile). The colors are `orange`, `red`,
-`yellow`, `green`, `teal`, `blue`, `purple` and `pink`.
+ChatGPT profile). The colors are Lanes' palette, by the names profiles
+store: `orange` (Coral), `yellow` (Amber), `lime`, `green`, `teal`, `blue`
+(Azure), `purple` (Violet), `pink` and `red`. The palette's names work too:
+`lanes color work azure`.
 
 ## All commands
 
