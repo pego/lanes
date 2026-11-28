@@ -85,6 +85,49 @@ if [[ -n "$bundled" ]]; then
 else
   check "codex: says how to install it" sh -c '! HOME="$1" PATH=/usr/bin:/bin zsh bin/lanes codex gpt 2>"$1/err" && grep -q "npm install -g @openai/codex" "$1/err"' _ "$cli_home"
 fi
+# The same name on two apps: "Work" on Claude and on ChatGPT. The second
+# one's folder is "Work (ChatGPT)", named in .lanes-name. A command that
+# isn't about one app doesn't guess; lanes claude and lanes codex know.
+gw_dir="$profiles_dir/Work (ChatGPT)"
+mkdir -p "$gw_dir"
+print chatgpt > "$gw_dir/.lanes-provider"
+print Work > "$gw_dir/.lanes-name"
+cp "$cli_home/Library/Application Support/Lanes/usage.tsv" "$cli_home/usage.tsv.saved"
+printf 'Work\tblue\t0\t70\t\t5\t\t\t\t\t\t\tchatgpt\t18000\t604800\n' >> "$cli_home/Library/Application Support/Lanes/usage.tsv"
+print -r -- '#!/bin/sh
+echo "${CODEX_HOME-unset} $*"' > "$cli_home/bin/codex"
+chmod +x "$cli_home/bin/codex"
+lanes_two() { HOME="$cli_home" PATH="$cli_home/bin:/usr/bin:/bin" NO_COLOR=1 LANES_FROM_CHOOSER=1 zsh bin/lanes "$@" }
+check "same name: lanes claude takes Claude's Work" cli_says "$work_cfg -p hi" claude work -- -p hi
+check "same name: lanes codex takes ChatGPT's Work" cli_says "$gw_dir/codex-home hi" codex work -- hi
+check "same name: launch doesn't guess" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes launch work 2>"$1/err" && grep -q "more than one app" "$1/err" && grep -q "lanes launch claude:work" "$1/err" && grep -q "lanes launch chatgpt:work" "$1/err"' _ "$cli_home"
+check "same name: color doesn't guess" sh -c '! HOME="$1" zsh bin/lanes color work teal 2>/dev/null' _ "$cli_home"
+check "same name: chatgpt:work picks one" sh -c 'HOME="$1" zsh bin/lanes color chatgpt:work teal >/dev/null 2>&1 && grep -qx teal "$2/.lanes-color" && [ ! -f "$1/Library/Application Support/Lanes/profiles/Work/.lanes-color" ]' _ "$cli_home" "$gw_dir"
+check "same name: so does --provider" sh -c 'HOME="$1" zsh bin/lanes color work --provider chatgpt pink >/dev/null 2>&1 && grep -qx pink "$2/.lanes-color"' _ "$cli_home" "$gw_dir"
+check "same name: a prefix that contradicts the command fails" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes codex claude:work 2>/dev/null' _ "$cli_home"
+check "same name: list shows each with its app" sh -c 'out=$(HOME="$1" zsh bin/lanes list); printf "%s\n" "$out" | grep -q "^  Work	Claude	" && printf "%s\n" "$out" | grep -q "^  Work	ChatGPT	.*Work (ChatGPT)"' _ "$cli_home"
+check "same name: refs name the app" sh -c '[ "$(HOME="$1" zsh bin/lanes list --refs | LC_ALL=C sort | tr "\n" " ")" = "Gpt chatgpt:Work claude:Work " ]' _ "$cli_home"
+check "same name: usage says which" sh -c 'out=$(HOME="$1" NO_COLOR=1 zsh bin/lanes usage 2>/dev/null); printf "%s\n" "$out" | grep -q "Work · Claude .*20%" && printf "%s\n" "$out" | grep -q "Work · ChatGPT .*70%" && printf "%s\n" "$out" | grep -q "  Gpt "' _ "$cli_home"
+check "same name: Claude Code's status line is Claude's Work" cli_says "Work · 5h 20% · week 30%" usage --statusline work
+print -r -- "{\"Work\":[{\"t\":$(date +%s),\"h\":12.5,\"w\":3}],\"Work (ChatGPT)\":[{\"t\":$(date +%s),\"h\":40,\"w\":2}]}" > "$cli_home/Library/Application Support/Lanes/usage-history.json"
+check "same name: history labels both" sh -c 'out=$(HOME="$1" zsh bin/lanes history); printf "%s\n" "$out" | grep -q "^Work · Claude,.*,12.5,3$" && printf "%s\n" "$out" | grep -q "^Work · ChatGPT,.*,40,2$"' _ "$cli_home"
+check "same name: history of one" sh -c 'out=$(HOME="$1" zsh bin/lanes history chatgpt:work); [ "$(printf "%s\n" "$out" | wc -l | tr -d " ")" = 2 ] && printf "%s\n" "$out" | grep -q "^Work · ChatGPT,"' _ "$cli_home"
+check "same name: history doesn't guess either" sh -c '! HOME="$1" zsh bin/lanes history work 2>/dev/null' _ "$cli_home"
+rm -f "$cli_home/Library/Application Support/Lanes/usage-history.json"
+# Renaming rewrites the name only: the folder (data, sign-ins, history) stays.
+check "rename: out of the shared name" lanes_two rename chatgpt:work office
+check "rename: the folder stays, the name changes" sh -c '[ -d "$1" ] && grep -qx Office "$1/.lanes-name"' _ "$gw_dir"
+check "rename: no longer ambiguous" cli_says "$gw_dir/codex-home " codex office
+check "rename: refs follow" sh -c '[ "$(HOME="$1" zsh bin/lanes list --refs | LC_ALL=C sort | tr "\n" " ")" = "Gpt Office Work " ]' _ "$cli_home"
+check "rename: not onto another profile of that app" sh -c '! HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename office gpt 2>"$1/err" && grep -q "already have a ChatGPT profile called .Gpt." "$1/err"' _ "$cli_home"
+check "rename: back into the shared name" lanes_two rename office work
+check "rename: shared again" sh -c '[ "$(HOME="$1" zsh bin/lanes list --refs | LC_ALL=C sort | tr "\n" " ")" = "Gpt chatgpt:Work claude:Work " ]' _ "$cli_home"
+check "rename: onto its folder's name drops .lanes-name" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename gpt solo >/dev/null 2>&1 && grep -qx Solo "$2/Gpt/.lanes-name" && HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename solo gpt >/dev/null 2>&1 && [ ! -e "$2/Gpt/.lanes-name" ]' _ "$cli_home" "$profiles_dir"
+check "remove: doesn't guess" sh -c '! HOME="$1" zsh bin/lanes remove work --delete-data 2>/dev/null && [ -d "$2/Work" ] && [ -d "$3" ]' _ "$cli_home" "$profiles_dir" "$gw_dir"
+check "remove: one Work leaves the other" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes remove chatgpt:work --delete-data >/dev/null 2>&1 && [ ! -e "$3" ] && [ -d "$2/Work/claude-config" ]' _ "$cli_home" "$profiles_dir" "$gw_dir"
+check "remove: the other resolves alone again" cli_says "$work_cfg -p hi" claude work -- -p hi
+cp "$cli_home/usage.tsv.saved" "$cli_home/Library/Application Support/Lanes/usage.tsv"
+rm -f "$cli_home/bin/codex" "$cli_home/usage.tsv.saved"
 rm -rf "$profiles_dir/Gpt" "$cli_home/err"
 # Other windows than Claude's are labeled by their window, in the status
 # line, run-out notes and history; Claude's output stays as it was.
@@ -193,11 +236,22 @@ if [[ -d /Applications/ChatGPT.app ]]; then
   check "chatgpt: it records its provider" grep -qx chatgpt "$gpt_dir/.lanes-provider"
   check "chatgpt: launcher is named after ChatGPT" test -x "$sandbox/Applications/ChatGPT Gpt.app/Contents/MacOS/applet"
   check "chatgpt: launcher signature verifies" codesign --verify "$sandbox/Applications/ChatGPT Gpt.app"
-  check "chatgpt: a profile's app can't change" sh -c '! HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" add gpt --provider claude' _ "$sandbox" "$installed/Contents/Resources/lanes"
+  check "chatgpt: without --provider, a ChatGPT name isn't guessed" sh -c '! HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" add gpt 2>"$1/err" && grep -q "add gpt --provider chatgpt" "$1/err" && grep -q "add gpt --provider claude" "$1/err"' _ "$sandbox" "$installed/Contents/Resources/lanes"
   check "chatgpt: a Claude profile writes no provider file" test ! -e "$sandbox/Library/Application Support/Lanes/profiles/Test/.lanes-provider"
   check "chatgpt: doctor checks ChatGPT is installed" doctor_says ok chatgpt
   check "chatgpt: doctor finds its launcher" doctor_says ok "launcher:Gpt"
   check "chatgpt: statusline leaves it out" sh -c '! HOME="$1" zsh "$2" statusline --tsv | grep -q "^Gpt"' _ "$sandbox" "$installed/Contents/Resources/lanes"
+  # "Test" on ChatGPT next to the Claude "Test": its own folder, launcher
+  # and bundle id; each launcher opens its own.
+  tg_dir="$sandbox/Library/Application Support/Lanes/profiles/Test (ChatGPT)"
+  check "same name: add Test on ChatGPT too" lanes_sb add test --provider chatgpt --color green
+  check "same name: its folder names the app" sh -c 'grep -qx chatgpt "$1/.lanes-provider" && grep -qx Test "$1/.lanes-name"' _ "$tg_dir"
+  check "same name: two launchers, each its app's" sh -c 'test -x "$1/Applications/ChatGPT Test.app/Contents/MacOS/applet" && test -x "$1/Applications/Claude Test.app/Contents/MacOS/applet"' _ "$sandbox"
+  check "same name: their bundle ids differ" sh -c '[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$1/Applications/ChatGPT Test.app/Contents/Info.plist")" = io.github.pego.lanes.profile.test-chatgpt ] && [ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$1/Applications/Claude Test.app/Contents/Info.plist")" = io.github.pego.lanes.profile.test ]' _ "$sandbox"
+  check "same name: each launcher opens its own" sh -c 'osadecompile "$1/Applications/ChatGPT Test.app/Contents/Resources/Scripts/main.scpt" | grep -q "chatgpt:test" && osadecompile "$1/Applications/Claude Test.app/Contents/Resources/Scripts/main.scpt" | grep -q "claude:test"' _ "$sandbox"
+  check "same name: doctor checks both launchers" sh -c '{ HOME="$1" LANES_WATCH_LABEL="$2" zsh "$3" doctor --tsv; true; } | grep -q "^ok	launcher:Test (ChatGPT)	Test · ChatGPT: launcher in place"' _ "$sandbox" "$label" "$installed/Contents/Resources/lanes"
+  check "same name: a rename rebuilds its launcher" sh -c 'HOME="$1" LANES_WATCH_LABEL="$2" LANES_FROM_CHOOSER=1 zsh "$3" rename chatgpt:test trial >/dev/null 2>&1 && test -x "$1/Applications/ChatGPT Trial.app/Contents/MacOS/applet" && test ! -e "$1/Applications/ChatGPT Test.app" && [ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$1/Applications/ChatGPT Trial.app/Contents/Info.plist")" = io.github.pego.lanes.profile.test-chatgpt ]' _ "$sandbox" "$label" "$installed/Contents/Resources/lanes"
+  check "same name: removing one leaves the other" sh -c 'HOME="$1" LANES_WATCH_LABEL="$2" LANES_FROM_CHOOSER=1 zsh "$3" remove trial --delete-data >/dev/null 2>&1 && test ! -e "$4" && test ! -e "$1/Applications/ChatGPT Trial.app" && test -x "$1/Applications/Claude Test.app/Contents/MacOS/applet" && test -d "$1/Library/Application Support/Lanes/profiles/Test"' _ "$sandbox" "$label" "$installed/Contents/Resources/lanes" "$tg_dir"
   lanes_sb remove gpt --delete-data >/dev/null 2>&1
 fi
 # Lane colors: the palette's names map to the stored ones, and the helper
