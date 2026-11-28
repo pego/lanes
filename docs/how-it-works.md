@@ -1,9 +1,10 @@
 # How Lanes works
 
-Claude Desktop supports one signed-in account. Lanes gets around that
-without patching anything. This page explains how, from the single flag it
-all rests on to the small fixes that make the result feel like a native Mac
-app.
+Claude Desktop and the ChatGPT app each support one signed-in account.
+Lanes gets around that without patching anything. This page explains how,
+from the single flag it all rests on to the small fixes that make the result
+feel like a native Mac app. Most of it is the same for both apps; what's
+different about ChatGPT has [its own section](#chatgpt).
 
 [← Back to the README](../README.md)
 
@@ -25,8 +26,11 @@ connectors. That folder is a profile. The rest of Lanes is about making
 │   ├── Work/                 ← Claude's data for the Work profile
 │   │   ├── .lanes-color      ← "blue"
 │   │   └── claude-config/    ← its own Claude Code config
+│   ├── Research/             ← a ChatGPT profile's data
+│   │   ├── .lanes-provider   ← "chatgpt"
+│   │   └── codex-home/       ← its own Codex home (CODEX_HOME)
 │   └── Personal/
-├── apps/                     ← per-profile clones of Claude.app
+├── apps/                     ← per-profile clones of Claude.app and ChatGPT.app
 ├── usage.json · usage.tsv    ← the latest usage, for the widget and CLI
 └── usage-history.json        ← 30 days of readings, for the chart
 ```
@@ -212,9 +216,63 @@ and curl doesn't. So:
 
 The check sends nothing but the request for that one URL.
 
+### ChatGPT
+
+The ChatGPT app is an Electron app too, so a ChatGPT profile is the same
+idea: a folder, a copy-on-write clone of ChatGPT.app, a launcher and a
+color. A `.lanes-provider` file in the folder says `chatgpt`; without one, a
+profile is Claude's. The differences:
+
+**Three ways to keep it apart.** ChatGPT's own code takes its data folder
+from `CODEX_ELECTRON_USER_DATA_PATH`. Lanes sets that *and* passes
+`--user-data-dir`, as OpenAI's own demo launcher does, so a profile stays
+separate whichever one a later version honors. The flag is also what `ps`
+shows, so it's how Lanes tells running profiles apart. The third is
+`CODEX_HOME=<profile>/codex-home`: the Codex home that holds the sign-in
+(`auth.json`), sessions and `config.toml`, which would otherwise be the
+shared `~/.codex`.
+
+**Updates follow your ChatGPT, forward only.** ChatGPT updates itself with
+Sparkle, and a Sparkle relaunch would bring a clone back without its flags,
+on the default account. So clones start with `CODEX_SPARKLE_ENABLED=false`
+and never update themselves. When your installed ChatGPT updates, each
+profile's clone is cloned again on its next launch. The same rules as
+[above](#updates-only-move-forward) apply: a clone only ever moves forward.
+
+**Its icon sits on a plate.** ChatGPT's icon is monochrome, so a hue shift
+would do nothing. Lanes draws it on a plate of the profile's color instead,
+set as a Finder custom icon like Claude's, so the signature stays intact.
+
+**Reading usage.** The numbers are the ones ChatGPT shows for Codex. Lanes
+reads the access token from the profile's `codex-home/auth.json` and calls
+`chatgpt.com/backend-api/wham/usage` with it. Plus reports a 5-hour and a
+weekly window, Free one 30-day window. The token is only read: Lanes never
+refreshes it, because two programs renewing the same rotating token would
+sign the profile out. The app renews it while it runs, so a profile that
+hasn't been opened for a while shows *Sign-in expired* until you open it.
+The token is never stored, and never sent anywhere but chatgpt.com. No
+Keychain access is involved.
+
+When chatgpt.com can't be reached, Lanes falls back to the last limits the
+app wrote into its own session logs (`codex-home/sessions/…/*.jsonl`), with
+their reset times, marked *As of …* like any older reading.
+
+**Links.** ChatGPT's sign-in returns to the instance that started it through
+a local callback, so it needs no help. Its `codex://` links do: connecting
+an app finishes with `codex://connector/oauth_callback`, and "open in app"
+links use the same scheme. With ChatGPT installed, Lanes claims `codex://`
+next to `claude://` and routes each link to a ChatGPT profile, exactly as
+described [above](#links-find-their-way-home).
+
+**In the terminal.** `lanes codex <name>` runs the Codex CLI with the
+profile's `CODEX_HOME`, so it shares the app's sign-in and sessions. Without
+a `codex` on the PATH, it uses the one inside ChatGPT.app.
+
 ### What's never touched
 
 Your main Claude keeps using `~/Library/Application Support/Claude`. Lanes
 reads that folder only to show the default profile's usage, and never
-writes to it. Profiles start empty and never copy credentials: each one
+writes to it. Your main ChatGPT keeps `~/Library/Application Support/Codex`
+and `~/.codex`, which Lanes doesn't read or write (`lanes codex default`
+runs your plain Codex there, as `codex` would). Profiles start empty and never copy credentials: each one
 signs in on its own.

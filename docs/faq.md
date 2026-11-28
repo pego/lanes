@@ -11,12 +11,27 @@ No. Your main Claude keeps its own data in
 only reads that folder's session to show the main install's usage. In
 Lanes, that install is the **Default** lane.
 
-### Is this against Anthropic's terms?
+### Does Lanes touch my existing ChatGPT?
 
-Lanes runs the same app: byte-identical APFS clones with their signature
-intact, launched with a documented Chromium flag, signed in to accounts you
-own. Nothing is patched, injected or intercepted. Usage is read the same way
-Claude's own Settings page reads it, with your own session.
+No. Your main ChatGPT keeps `~/Library/Application Support/Codex` and
+`~/.codex`, and Lanes doesn't read or write either. ChatGPT profiles are
+always extra lanes; the **Default** lane is Claude's.
+
+### Does it work with ChatGPT?
+
+Yes. With the [ChatGPT app](https://chatgpt.com/download) installed, **New
+Profile** asks which app the lane is for. From the Terminal:
+`lanes add research --provider chatgpt`. A ChatGPT lane gets its own clone,
+sign-in, chats, connectors and Codex home, a launcher called "ChatGPT
+Research", and its own usage meters.
+
+### Is this against Anthropic's or OpenAI's terms?
+
+Lanes runs the same apps: byte-identical APFS clones with their signature
+intact, launched with a documented Chromium flag (plus, for ChatGPT, the
+app's own data-folder variables), signed in to accounts you own. Nothing is
+patched, injected or intercepted. Usage is read the same way each app's own
+usage page reads it, with your own session.
 
 ### How much disk do the clones take?
 
@@ -25,6 +40,18 @@ becomes a full copy (about 750 MB) once it **updates itself**, because the
 update rewrites the bundle and breaks the sharing. That's temporary: as soon
 as your main Claude reaches the same version, the profile's next launch
 clones it again and the sharing comes back.
+
+### How do I update ChatGPT?
+
+Update your installed ChatGPT as usual. ChatGPT profiles never update
+themselves (a self-update would come back on the wrong account), so each one
+catches up from your installed ChatGPT the next time it launches.
+
+### A ChatGPT lane says "Sign-in expired"
+
+ChatGPT renews its sign-in while it runs. Lanes only reads it and never
+renews it, because two programs renewing the same sign-in would log the
+profile out. Open the lane once and its usage comes back.
 
 ### How do I update Claude?
 
@@ -44,8 +71,9 @@ didn't, check `lanes watchdog status`.
 
 ### The sign-in link opened in the wrong Claude
 
-Make sure **Send claude:// links to the right profile** is on in Settings
-and that Lanes is running. Without it, macOS hands the link to whichever
+Make sure **Send claude:// links to the right profile** (with ChatGPT
+installed: **claude:// and codex://**) is on in Settings and that Lanes is
+running. Without it, macOS hands the link to whichever
 Claude is running, so quit the others (<kbd>⌘Q</kbd>) before a profile's
 first sign-in. If a token ever lands in the wrong place, no data is lost:
 sign that instance back in to its own account.
@@ -70,21 +98,24 @@ for the weekly meter).
 
 ### Where does "most room" come from?
 
-The profile with the lowest 5-hour usage, with the weekly limit breaking
-ties. A profile whose weekly limit is used up only wins if every profile's
-is. The callout appears once at least two profiles report numbers.
+The profile with the lowest usage in its first limit (Claude's 5-hour one),
+with the second limit breaking ties. A profile whose second limit is used up
+only wins if every profile's is. Profiles are only compared with others of
+the same app, and the callout appears once at least two of them report
+numbers. With both apps, each gets its own; <kbd>⌥⌘B</kbd> opens Claude's.
 
-### Can it do this for Claude Code in the terminal?
+### Can it do this for Claude Code and Codex in the terminal?
 
-That's out of scope by design. Set `CLAUDE_CONFIG_DIR` per account, or use
-a tool like claude-swap. The Code and Cowork tabs *inside* each Desktop
-profile are isolated by Lanes already.
+Yes, on a profile's own account: `lanes claude work` runs Claude Code on
+the Work profile's config, and `lanes codex research` runs Codex on the
+Research profile's Codex home. They share the sign-in, settings and history
+of the app's own Code tab. See the [command line guide](cli.md#claude-code-in-the-terminal).
 
 ### iPhone or Android?
 
 Not solvable from the outside: the mobile apps keep one session and offer
-no way around it. On a phone, the app plus claude.ai in the browser is the
-only two-account setup.
+no way around it. On a phone, the app plus claude.ai or chatgpt.com in the
+browser is the only two-account setup.
 
 ### Curl or DMG?
 
