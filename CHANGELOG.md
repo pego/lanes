@@ -16,6 +16,21 @@ statusline, test-alert, settings <general|alerts|shortcuts|updates|status>.
 Only the app reads it; GitHub and the website drop comments.
 -->
 
+## 1.0.0 — Claude and ChatGPT, side by side
+_2026-11-28_
+<!-- try: copy lanes add research --provider chatgpt | copy lanes codex --best -->
+
+Lanes now runs ChatGPT accounts too, each in its own lane next to your Claude ones.
+
+- **ChatGPT profiles**: with the ChatGPT app installed, **New Profile** asks which app the lane is for. A ChatGPT lane gets its own login, chats, connectors and Codex home, a launcher such as "ChatGPT Research", and its icon on a plate of the lane's color. From the Terminal: `lanes add research --provider chatgpt`.
+- **ChatGPT usage**: each lane shows its plan's limits, 5-hour and weekly on Plus or 30 days on Free, read from chatgpt.com with the profile's own sign-in. Lanes only reads that sign-in and never renews it; a lane that hasn't been opened for a while says *Sign-in expired* until you open it. Offline, it shows the last limits the app logged itself.
+- **One menu for both apps**: with Claude and ChatGPT lanes, the menu bar panel groups them by app, with a most-room card for each. Alerts point to the roomiest lane of the same app, and ⌥⌘B stays on Claude. The menu bar icon fills each lane to its shortest limit and names it honestly for VoiceOver.
+- **Links for ChatGPT too**: `codex://` links, such as the one that finishes connecting an app, go to the ChatGPT lane they belong to, the same way Claude's sign-in links do.
+- **Codex on any account**: `lanes codex research` runs Codex in your terminal on that profile's own Codex home, and `lanes codex --best` picks the ChatGPT lane with the most room. Without a `codex` of your own, Lanes uses the one inside ChatGPT.app.
+- **Updates that follow your ChatGPT**: ChatGPT lanes never update themselves, which would land them on the wrong account. Each one catches up from your installed ChatGPT on its next launch.
+- **For scripts**: `usage.json` and `usage.tsv` gain a provider and the window of each limit. Once a ChatGPT profile is in, `lanes history` and the drawer's CSV export switch from `five_hour,weekly` to `limit1,window1,limit2,window2`, so every limit says what it measures. With Claude alone, nothing changes.
+- Fixes: reset alerts for a limit a profile no longer has are cancelled; a far-off run-out time shows its date; `lanes usage --statusline` labels a 30-day limit as such.
+
 ## 0.10.0 — Every lane in your terminal
 _2026-11-27_
 <!-- try: copy lanes claude --best | statusline | test-alert | settings status -->
