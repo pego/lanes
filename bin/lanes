@@ -156,9 +156,13 @@ clone_of_profile() { print -- "$CLONES_DIR/$(profile_app_name "$1")" }
 launcher_of_profile() { print -- "$LAUNCHER_DIR/$(profile_app_name "$1")" }
 
 # The installed app of a provider (default: claude).
+# LANES_APP_DIRS (tests): where to look instead, colon-separated.
 find_provider_app() {
   local p="${1:-claude}" c
-  for c in "${(@f)$(provider_value "$p" apps)}"; do
+  local -a candidates=("${(@f)$(provider_value "$p" apps)}")
+  [[ -n "${LANES_APP_DIRS:-}" ]] &&
+    candidates=(${^${(s.:.)LANES_APP_DIRS}}/"$(provider_value "$p" name).app")
+  for c in "${candidates[@]}"; do
     [[ -d "$c" ]] && { print -- "$c"; return }
   done
   err "$(provider_value "$p" name).app not found in /Applications or ~/Applications."
