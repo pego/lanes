@@ -2175,7 +2175,7 @@ cmd_remove() {
 
 cmd_help() {
   cat <<'EOF'
-lanes — every Claude account in its own lane
+lanes — every AI account in its own lane
 
 PROFILES
   lanes add <name> [--color <c>] [--provider chatgpt]

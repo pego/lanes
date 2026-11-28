@@ -5,8 +5,8 @@
 <h1 align="center">Lanes</h1>
 
 <p align="center">
-  <b>Every Claude account in its own lane.</b><br>
-  Run several Claude Desktop accounts side by side on your Mac,<br>
+  <b>Every AI account in its own lane.</b><br>
+  Run several Claude and ChatGPT accounts side by side on your Mac,<br>
   and always know which one has room left.
 </p>
 
@@ -26,25 +26,26 @@
   </picture>
 </p>
 
-Claude Desktop signs in to one account at a time. If you have more than one
-(work and personal, or one per client), you end up signing out and back in,
-or living in a browser tab.
+Claude Desktop and the ChatGPT app each sign in to one account at a time.
+If you have more than one (work and personal, or one per client), you end
+up signing out and back in, or living in a browser tab.
 
-Lanes gives each account its own Claude. Each gets its own login, chats,
-settings and connectors, and its own colored icon in the Dock and Spotlight,
-and they all run at once. Each account also has its own usage limits, so
-Lanes keeps an eye on all of them from the menu bar and points you to the
-one with the most room.
+Lanes gives each account its own copy of the app. Each gets its own login,
+chats, settings and connectors, and its own colored icon in the Dock and
+Spotlight, and they all run at once, Claude and ChatGPT side by side. Each
+account also has its own usage limits, so Lanes keeps an eye on all of them
+from the menu bar and points you to the one with the most room.
 
-<sub>Lanes is an independent project, not affiliated with or endorsed by Anthropic.</sub>
+<sub>Lanes is an independent project, not affiliated with or endorsed by Anthropic or OpenAI.</sub>
 
 ## A quick tour
 
 ### The track
 
 Each profile is a numbered lane, painted in its color. At a glance you see
-whether it's running, how much of its **5-hour** and **weekly** limits it has
-used, and when each one resets. Click a lane to open its drawer, which holds
+whether it's running, how much of its limits it has used, and when each one
+resets: Claude's **5-hour** and **weekly** limits, and ChatGPT's, which are
+5-hour and weekly on Plus and a single 30-day one on Free. Click a lane to open its drawer, which holds
 up to 30 days of usage history (by day, week or month, and exportable as
 CSV), any per-model weekly limits such as Opus, where its data lives, its
 color, and removal.
@@ -69,8 +70,9 @@ limit will run out first: *Used up ~15:40 at this pace*.
 </p>
 
 Lanes lives in the menu bar, with no Dock icon. The icon is a tiny stack of
-lanes, one gauge per profile filled to its 5-hour usage, next to the busiest
-percentage. It turns orange at 75% and red at 90%.
+lanes, one gauge per profile filled to its shortest limit (the 5-hour one,
+for Claude), next to the busiest percentage. It turns orange at 75% and red
+at 90%.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/menubar-dark.png">
@@ -79,11 +81,14 @@ percentage. It turns orange at 75% and red at 90%.
 
 Open it and the profile with the **most room** comes first: one click (or
 <kbd>⌥⌘B</kbd> from anywhere) opens it, or brings it forward if it's already
-running. Below it, every lane with both meters. Click one to launch or focus
-it; right-click to change its color, find its data or remove it.
+running. Below it, every lane with its meters. Click one to launch or focus
+it; right-click to change its color, find its data or remove it. With both
+apps, the lanes are grouped by app and each app gets its own most-room
+card, since one app's room says nothing about the other's. <kbd>⌥⌘B</kbd>
+stays on Claude.
 
-**Alerts** arrive at 80% and 95% of the 5-hour and the weekly limit (both
-levels are yours to change in Settings), and name the profile with the most
+**Alerts** arrive at 80% and 95% of each limit (both levels are yours to
+change in Settings), and name the profile of the same app with the most
 room. A **pace alert** warns you earlier, when a limit is on track to run
 out well before it resets. Once a limit passes the first level, another one
 lands the minute it resets, scheduled with macOS so it arrives even if Lanes
@@ -101,15 +106,18 @@ has quit. Alerts have buttons: **Open** the profile with the most room,
   </picture>
 </p>
 
-Name it, pick one of eight colors, and you get a fresh, empty Claude called
-"Claude &lt;Name&gt;", with a launcher in Spotlight and a matching tile in the
-Dock.
+Name it, pick one of eight colors and, if ChatGPT is installed, the app.
+You get a fresh, empty Claude called "Claude &lt;Name&gt;" (or ChatGPT called
+"ChatGPT &lt;Name&gt;"), with a launcher in Spotlight and a matching tile in
+the Dock. Claude's icon takes the color; ChatGPT's sits on a plate of it.
 
 Signing in works with other profiles open. Claude's login hands its token
 back over a `claude://` link, and Lanes catches it. With one profile
 running, the link goes straight there. With several, Lanes asks, with the
 window you clicked "Log in" in already selected. It never lands on
-whichever Claude happens to be running.
+whichever Claude happens to be running. ChatGPT's sign-in comes back to the
+window that started it on its own; its `codex://` links, such as the one
+that finishes connecting an app, are routed the same way as Claude's.
 
 <img src="docs/images/dock.png" width="240" alt="Three running profiles in the Dock: pink, blue and green">
 
@@ -120,18 +128,20 @@ whichever Claude happens to be running.
 - **A desktop widget** (macOS 14+) in three sizes, with live reset
   countdowns. Click a profile to open it. Add it with *Edit Widgets…* and
   search for "Lanes".
-- **Hands-off updates.** Each profile installs Claude's updates on its
-  own. A watchdog catches the relaunch after an update and puts the app
-  back on the right account.
+- **Hands-off updates.** Each Claude profile installs Claude's updates on
+  its own. A watchdog catches the relaunch after an update and puts the app
+  back on the right account. ChatGPT profiles follow your installed ChatGPT
+  instead: update it as usual and each profile catches up on its next
+  launch.
 - **A health check.** **Settings → Status** checks what Lanes depends on,
-  such as Claude Desktop, launchers, the watchdog, the Keychain item and
-  each sign-in, and fixes what it can in one click. An orange dot on the
+  such as Claude Desktop and ChatGPT, launchers, the watchdog, the Keychain
+  item and each sign-in, and fixes what it can in one click. An orange dot on the
   gear means something needs a look.
 
 | Shortcut | |
 |---|---|
 | <kbd>⌥⌘P</kbd> | Open the menu bar panel |
-| <kbd>⌥⌘B</kbd> | Open the profile with the most room |
+| <kbd>⌥⌘B</kbd> | Open the Claude profile with the most room |
 | <kbd>⌘N</kbd> · <kbd>⌘R</kbd> · <kbd>⌘,</kbd> | New profile · refresh usage · settings (in the window) |
 
 ## In the terminal
@@ -154,6 +164,21 @@ lanes claude work -p "summarize CHANGELOG.md" > summary.txt
 Your plain `claude` keeps using `~/.claude`, the Default lane. Signed in
 to a profile's Code tab already? Then its terminal is signed in too.
 
+### Codex on any ChatGPT account
+
+`lanes codex` does the same for ChatGPT profiles. It runs the Codex CLI on
+the profile's own Codex home, the one its ChatGPT app uses, with the same
+sign-in, settings and sessions:
+
+```sh
+lanes codex research         # Codex on the Research profile's account
+lanes codex --best           # on the ChatGPT profile with the most room
+lanes codex research exec "write the release notes"
+```
+
+Your plain `codex` keeps using `~/.codex`. No `codex` on your PATH? Lanes
+uses the copy inside ChatGPT.app.
+
 ### Usage in the status line
 
 `lanes usage --statusline` prints the usage of the profile a Claude Code
@@ -174,6 +199,7 @@ yourself alone.
 lanes usage                  # every profile's 5-hour and weekly usage
 lanes usage --json           # the same for jq, prompts and tmux
 lanes launch --best          # open the Claude with the most room
+lanes launch --best --provider chatgpt   # or the ChatGPT
 lanes history work --days 7  # a week of readings, as CSV
 lanes doctor --fix           # check the setup and repair what it can
 ```
@@ -183,8 +209,9 @@ None of these call the network. They read what the app last saved. The
 
 ## Install
 
-You need macOS 13 or later (Apple Silicon or Intel) and
-[Claude Desktop](https://claude.ai/download) in Applications.
+You need macOS 13 or later (Apple Silicon or Intel), and
+[Claude Desktop](https://claude.ai/download), the
+[ChatGPT app](https://chatgpt.com/download) or both in Applications.
 
 **The quick way:** paste this in Terminal.
 
@@ -246,27 +273,29 @@ colors stay as they are.
 ## Privacy
 
 Lanes has no telemetry and no account of its own. Its only network traffic is
-the usage check: the menu bar app asks claude.ai for each profile's usage,
-using that profile's own session. The cookies are read from the profile's
-cookie jar and never stored or sent anywhere else. Usage percentages and reset
-times are kept locally for the widget, the CLI and the history chart. Your
-main Claude install is never touched. The whole thing is about 4,000 lines of
-Swift and shell you can read in an afternoon.
+the usage check: the menu bar app asks claude.ai and chatgpt.com for each
+profile's usage, using that profile's own sign-in. For Claude, the cookies are
+read from the profile's cookie jar. For ChatGPT, the token is read from the
+profile's own `auth.json` and never refreshed, so the app stays the only one
+that renews it. Neither is stored or sent anywhere else. Usage percentages and
+reset times are kept locally for the widget, the CLI and the history chart.
+Your main Claude and ChatGPT installs are never touched. The whole thing is
+about 8,000 lines of Swift and shell you can read in an afternoon.
 
 ## Under the hood
 
-Claude Desktop is an Electron app, and Electron honors Chromium's
-`--user-data-dir` flag: point it at another folder and you get a fully
-separate Claude. Lanes is that one flag, plus everything it takes to make it
-feel native: copy-on-write clones that cost no disk, tinted icons that keep
-the code signature intact, a watchdog for updates, and link routing for
-sign-in. The full story is in **[How it works](docs/how-it-works.md)**.
+Claude Desktop and ChatGPT are both Electron apps, and Electron honors
+Chromium's `--user-data-dir` flag: point it at another folder and you get a
+fully separate app. Lanes is that one flag (plus ChatGPT's own `CODEX_HOME`),
+and everything it takes to make it feel native: copy-on-write clones that
+cost no disk, tinted icons that keep the code signature intact, a watchdog
+for updates, and link routing for sign-in. The full story is in **[How it works](docs/how-it-works.md)**.
 
 ## More
 
 - [How it works](docs/how-it-works.md): clones, colors, updates, links, usage
 - [Command line](docs/cli.md): every `lanes` command, plus the usage file formats
-- [FAQ](docs/faq.md): your existing Claude, disk space, updates, the terms of service
+- [FAQ](docs/faq.md): your existing Claude and ChatGPT, disk space, updates, the terms of service
 - [Changelog](CHANGELOG.md): what changed in each version
 - [Development](docs/development.md): building from source, tests, screenshots, releases
 

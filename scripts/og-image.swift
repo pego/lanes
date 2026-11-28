@@ -102,7 +102,7 @@ func draw(_ s: String, _ color: CGColor, x: CGFloat, y: CGFloat) -> CGFloat {
     CTLineDraw(l, ctx)
     return width(l)
 }
-_ = draw("Every Claude", ink, x: left, y: top)
+_ = draw("Every AI", ink, x: left, y: top)
 _ = draw("account in its", ink, x: left, y: top - lead)
 let y3 = top - lead * 2
 var x = left + draw("own ", ink, x: left, y: y3)
@@ -122,7 +122,7 @@ x += laneW
 _ = draw(".", azure, x: x, y: y3)
 
 // Footnote.
-let foot = line("For Claude Desktop on macOS · Free and open source", inter(22, 500), muted, tracking: 0)
+let foot = line("Claude & ChatGPT on macOS · Free and open source", inter(22, 500), muted, tracking: 0)
 ctx.textPosition = CGPoint(x: left, y: 68)
 CTLineDraw(foot, ctx)
 
