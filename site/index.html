@@ -25,15 +25,6 @@
 </head>
 <body>
 
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <!-- A plain eight-ray spark, the glyph on every profile tile. -->
-  <symbol id="spark" viewBox="0 0 24 24">
-    <g stroke="#fff" stroke-width="2.3" stroke-linecap="round">
-      <path d="M12 3.5v17M3.5 12h17M6 6l12 12M18 6 6 18"/>
-    </g>
-  </symbol>
-</svg>
-
 <header class="nav">
   <a class="brand" href="#top"><img src="images/logo.svg" alt="" width="30" height="30"><span>Lanes</span></a>
   <nav>
@@ -48,16 +39,22 @@
 
 <main id="top">
 
-  <!-- Hero -->
+  <!-- Hero: the track. Each lane is an account, numbered, in its color,
+       with its app's badge, and its meter advancing. -->
   <section class="hero">
-    <svg class="hero-lanes" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <path class="hl hl-coral" d="M250 -60V420A330 330 0 0 0 580 750H1700"/>
-      <path class="hl hl-azure" d="M450 -60V420A130 130 0 0 0 580 550H1700"/>
-    </svg>
     <div class="wrap hero-copy">
       <p class="eyebrow"><span class="pip"></span>For Claude &amp; ChatGPT, on the desktop and in the terminal</p>
       <h1>Every AI account <br class="br-wide">in its own <em>lane<span class="dot">.</span></em></h1>
-      <p class="lede">Work, personal, one per client, in Claude and in ChatGPT. Run them all side by side, each with its own login and chats, and always know which one has room left.</p>
+      <p class="lede">Claude and ChatGPT today, each account with its own login, chats and limits.</p>
+    </div>
+    <div class="track" id="track" role="img" aria-label="Five accounts as lanes on a race track: Personal and Work in Claude, Work Research and Client Acme in ChatGPT, Studio in Claude, each filling up toward its limit">
+      <div class="tk-lane" style="--ci:#F47369;--to:.34;--d:0s"><span class="tk-num">01</span><span class="ico" data-app="claude"></span><b>Personal</b><span class="tk-run"><i></i></span><small>34%</small></div>
+      <div class="tk-lane" style="--ci:#4FA8F0;--to:.72;--d:.15s"><span class="tk-num">02</span><span class="ico" data-app="claude"></span><b>Work</b><span class="tk-run"><i></i></span><small>72%</small></div>
+      <div class="tk-lane" style="--ci:#4FA8F0;--to:.18;--d:.3s"><span class="tk-num">03</span><span class="ico" data-app="chatgpt"></span><b>Work Research</b><span class="tk-run"><i></i></span><small>18%</small></div>
+      <div class="tk-lane" style="--ci:#F2A93B;--to:.51;--d:.45s"><span class="tk-num">04</span><span class="ico" data-app="chatgpt"></span><b>Client Acme</b><span class="tk-run"><i></i></span><small>51%</small></div>
+      <div class="tk-lane" style="--ci:#3DBE7A;--to:.09;--d:.6s"><span class="tk-num">05</span><span class="ico" data-app="claude"></span><b>Studio</b><span class="tk-run"><i></i></span><small>9%</small></div>
+    </div>
+    <div class="wrap hero-copy">
       <div class="install-cmd">
         <code><span class="prompt" aria-hidden="true">$</span> curl -fsSL https://lanes.pego.tech/install | sh</code>
         <button class="copy" type="button" data-copy="curl -fsSL https://lanes.pego.tech/install | sh" aria-label="Copy the install command">Copy</button>
@@ -70,6 +67,7 @@
         <a class="btn btn-ghost" href="https://github.com/pego/lanes">View on GitHub</a>
       </div>
       <p class="fine">Paste it in Terminal: no security prompts, and Lanes keeps itself up to date.<br>Free and open source · macOS&nbsp;13+ · Apple&nbsp;Silicon and&nbsp;Intel</p>
+      <p class="fine disclaimer">Independent project, not affiliated with or endorsed by Anthropic or OpenAI.</p>
     </div>
     <a class="scroll-cue" href="#story" aria-label="Scroll to the tour"><span></span></a>
   </section>
@@ -84,7 +82,7 @@
           <article class="cap" data-cap="0">
             <p class="kicker">01 · The track</p>
             <h2>Every account gets its own lane.</h2>
-            <p>Each one is a separate Claude or ChatGPT with its own login, chats, settings and colored icon. They all run at once, and nothing leaks between them.</p>
+            <p>Each one is a separate Claude or ChatGPT with its own login, chats and settings. The color says whose account it is; the badge says which app. They all run at once, and nothing leaks between them.</p>
           </article>
           <article class="cap" data-cap="1">
             <p class="kicker">02 · The clock</p>
@@ -94,7 +92,7 @@
           <article class="cap" data-cap="2">
             <p class="kicker">03 · Most room</p>
             <h2>Always know where there’s room.</h2>
-            <p>The lane with the most headroom floats to the top of the menu bar. One click, or <kbd>⌥⌘B</kbd> from anywhere, and you’re in it.</p>
+            <p>For each app, the lane with the most headroom floats to the top of the menu bar. One click, or <kbd>⌥⌘B</kbd> from anywhere for Claude, and you’re in it.</p>
           </article>
           <article class="cap" data-cap="3">
             <p class="kicker">04 · Reset</p>
@@ -109,7 +107,7 @@
             <b class="mb-app">Claude Work</b>
             <span class="mb-menus">File&nbsp;&nbsp;Edit&nbsp;&nbsp;View&nbsp;&nbsp;Window&nbsp;&nbsp;Help</span>
             <span class="mb-spacer"></span>
-            <span class="mb-lanes" id="mbLanes"><span class="gauge"><i></i><i></i><i></i></span><b id="mbPct">9%</b></span>
+            <span class="mb-lanes" id="mbLanes"><span class="gauge"><i></i><i></i><i></i><i></i></span><b id="mbPct">9%</b></span>
             <span class="mb-clock" id="mbClock">Wed 09:20</span>
           </div>
 
@@ -119,7 +117,7 @@
               <img src="images/logo.svg" alt="" width="40" height="40">
               <div class="wh-text">
                 <b>Lanes</b>
-                <small id="whSub">4 profiles · 2 running</small>
+                <small id="whSub">5 profiles · 3 running</small>
               </div>
               <span class="wh-tools">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2-4.9M19 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -134,9 +132,14 @@
           <div class="panel" id="panel" aria-hidden="true">
             <div class="pn-head"><b>Lanes</b><small>Updated just now</small></div>
             <div class="pn-best" id="pnBest">
-              <span class="ico"><svg><use href="#spark"/></svg></span>
-              <div><small>Most room</small><b id="pnName">Studio</b> <span id="pnLeft">62% of 5h left</span></div>
+              <span class="ico" data-app="claude"></span>
+              <div><small>Most room · Claude</small><b id="pnName">Studio</b> <span id="pnLeft">62% of 5h left</span></div>
               <span class="pn-go"><span class="pn-focus">Focus</span><kbd id="pnKey">⌥⌘B</kbd></span>
+            </div>
+            <div class="pn-best" id="pnBestGpt">
+              <span class="ico" data-app="chatgpt"></span>
+              <div><small>Most room · ChatGPT</small><b id="pnNameGpt">Research</b> <span id="pnLeftGpt">82% of 5h left</span></div>
+              <span class="pn-go"><span class="pn-focus">Focus</span></span>
             </div>
             <div class="pn-list" id="pnList"></div>
           </div>
@@ -163,12 +166,16 @@
       <div>
         <p class="kicker">Try it</p>
         <h2>A new lane in ten seconds.</h2>
-        <p class="sub">Name it, pick a color and the app, and you get a fresh, empty Claude or ChatGPT with a launcher in Spotlight and a matching tile in the Dock. The icon wears the lane’s color, so you never sign in to the wrong account.</p>
+        <p class="sub">Name it, pick the app and a color, and you get a fresh, empty Claude or ChatGPT with a launcher in Spotlight and a matching tile in the Dock. The color is whose account it is, the badge is which app, so you never sign in to the wrong one.</p>
         <form class="maker" onsubmit="return false">
           <label class="field">
             <span>Name</span>
             <input id="nlName" value="Client Acme" maxlength="18" autocomplete="off" spellcheck="false">
           </label>
+          <div class="seg" id="appPick" role="radiogroup" aria-label="App">
+            <button type="button" role="radio" data-app="claude" aria-checked="true">Claude</button>
+            <button type="button" role="radio" data-app="chatgpt" aria-checked="false">ChatGPT</button>
+          </div>
           <div class="swatches" id="swatches" role="radiogroup" aria-label="Color"></div>
         </form>
       </div>
@@ -178,17 +185,18 @@
           <span class="spot-q" id="spotQ">Claude Client Acme</span>
         </div>
         <div class="spot-hit">
-          <span class="ico" id="nlIcoSmall"><svg><use href="#spark"/></svg></span>
+          <span class="ico" id="nlIcoSmall" data-app="claude"></span>
           <b id="nlTitle">Claude Client Acme</b>
           <small>Application</small>
         </div>
-        <div class="big"><span class="ico ico-xl" id="nlIco"><svg><use href="#spark"/></svg></span></div>
+        <div class="big"><span class="ico ico-xl" id="nlIco" data-app="claude"></span></div>
         <div class="dock" id="dock">
-          <span class="ico" style="--ci:#D97857"><svg><use href="#spark"/></svg></span>
-          <span class="ico" style="--ci:#548FD4"><svg><use href="#spark"/></svg></span>
-          <span class="ico" style="--ci:#5CB06B"><svg><use href="#spark"/></svg></span>
+          <span class="ico" data-app="claude" style="--ci:#F47369"></span>
+          <span class="ico" data-app="claude" style="--ci:#4FA8F0"></span>
+          <span class="ico" data-app="chatgpt" style="--ci:#4FA8F0"></span>
+          <span class="ico" data-app="chatgpt" style="--ci:#2BB3B1"></span>
           <span class="dock-sep"></span>
-          <span class="ico dock-new" id="dockNew"><svg><use href="#spark"/></svg></span>
+          <span class="ico dock-new" id="dockNew" data-app="claude"></span>
         </div>
       </div>
     </div>
@@ -203,20 +211,20 @@
         <article class="tile t-menubar">
           <div class="tile-art">
             <div class="mbs">
-              <span class="mb-lanes"><span class="gauge" style="--g1:.41;--g2:.2;--g3:.12"><i></i><i></i><i></i></span><b>41%</b></span>
-              <span class="mb-lanes warn"><span class="gauge" style="--g1:.86;--g2:.4;--g3:.07"><i></i><i></i><i></i></span><b>86%</b></span>
-              <span class="mb-lanes crit"><span class="gauge" style="--g1:.95;--g2:.5;--g3:.3"><i></i><i></i><i></i></span><b>95%</b></span>
+              <span class="mb-lanes"><span class="gauge" style="--g1:.41;--g2:.2;--g3:.12;--g4:.3"><i></i><i></i><i></i><i></i></span><b>41%</b></span>
+              <span class="mb-lanes warn"><span class="gauge" style="--g1:.86;--g2:.4;--g3:.07;--g4:.18"><i></i><i></i><i></i><i></i></span><b>86%</b></span>
+              <span class="mb-lanes crit"><span class="gauge" style="--g1:.95;--g2:.5;--g3:.3;--g4:.6"><i></i><i></i><i></i><i></i></span><b>95%</b></span>
             </div>
           </div>
           <h3>A gauge in the menu bar</h3>
-          <p>One tiny lane per account, filled to its shortest limit. Orange at 75%, red at 90%, so you see trouble coming.</p>
+          <p>One tiny lane per account, Claude or ChatGPT, filled to its shortest limit. Orange at 75%, red at 90%, so you see trouble coming.</p>
         </article>
         <article class="tile t-widget">
           <div class="tile-art">
             <div class="widget">
-              <div class="wg-row" style="--ci:#548FD4"><i></i><b>Work</b><span class="wg-bar"><span style="width:86%;background:var(--warn)"></span></span><small>38m</small></div>
-              <div class="wg-row" style="--ci:#5CB06B"><i></i><b>Studio</b><span class="wg-bar"><span style="width:7%"></span></span><small>4h 40m</small></div>
-              <div class="wg-row" style="--ci:#D97857"><i></i><b>Default</b><span class="wg-bar"><span style="width:23%"></span></span><small>3h 11m</small></div>
+              <div class="wg-row" style="--ci:#4FA8F0"><span class="ico" data-app="claude"></span><b>Work</b><span class="wg-bar"><span style="width:86%;background:var(--warn)"></span></span><small>38m</small></div>
+              <div class="wg-row" style="--ci:#3DBE7A"><span class="ico" data-app="claude"></span><b>Studio</b><span class="wg-bar"><span style="width:7%"></span></span><small>4h 40m</small></div>
+              <div class="wg-row" style="--ci:#2BB3B1"><span class="ico" data-app="chatgpt"></span><b>Research</b><span class="wg-bar"><span style="width:18%"></span></span><small>2h 19m</small></div>
             </div>
           </div>
           <h3>A desktop widget</h3>
@@ -266,10 +274,10 @@
       </div>
       <div class="shell" id="shell" aria-label="A terminal running Claude Code on the Work lane">
         <div class="shell-bar"><i></i><i></i><i></i><span>~/code/app — zsh</span></div>
-        <pre class="term"><span class="p">$</span> lanes claude <b id="tArg">work</b>
+        <pre class="term"><span class="p">$</span> lanes <span id="tCmd">claude</span> <b id="tArg">work</b>
 <span class="d" id="tInfo">ℹ Claude Code on Work</span>
 
-<span class="o">&gt;</span> add a --json flag to the export command<span class="caret"></span></pre>
+<span class="o">&gt;</span> <span id="tAsk">add a --json flag to the export command</span><span class="caret"></span></pre>
         <div class="shell-status" id="tStatus"><b>Work</b> · 5h <span class="warn">86%</span> <span class="d">resets in 38m</span> · week 63% · <span class="warn">out ~09:30</span></div>
       </div>
     </div>
@@ -278,10 +286,10 @@
   <!-- Install -->
   <section class="band finale" id="install">
     <svg class="finale-lanes" viewBox="0 0 1200 400" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M-20 60C400 60 500 200 600 200S800 340 1220 340" stroke="#D97857"/>
-      <path d="M-20 140C400 140 500 200 600 200S800 260 1220 260" stroke="#548FD4"/>
-      <path d="M-20 260C400 260 500 200 600 200S800 140 1220 140" stroke="#5CB06B"/>
-      <path d="M-20 340C400 340 500 200 600 200S800 60 1220 60" stroke="#9E78D4"/>
+      <path d="M-20 60C400 60 500 200 600 200S800 340 1220 340" stroke="#F47369"/>
+      <path d="M-20 140C400 140 500 200 600 200S800 260 1220 260" stroke="#4FA8F0"/>
+      <path d="M-20 260C400 260 500 200 600 200S800 140 1220 140" stroke="#3DBE7A"/>
+      <path d="M-20 340C400 340 500 200 600 200S800 60 1220 60" stroke="#8E7CF0"/>
     </svg>
     <div class="wrap finale-copy">
       <h2>Get on the track.</h2>
@@ -310,6 +318,7 @@
       <a href="https://github.com/pego/lanes/blob/main/docs/faq.md">FAQ</a> ·
       <a href="https://github.com/pego/lanes/blob/main/LICENSE">MIT License</a>
     </span>
+    <small class="foot-legal">Claude is a trademark of Anthropic and ChatGPT of OpenAI. Lanes is an independent project, not affiliated with or endorsed by either. App icons appear only to show which app a lane runs.</small>
   </div>
 </footer>
 

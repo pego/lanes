@@ -123,6 +123,12 @@ adds the images from `docs/images` and fills the changelog from
 `CHANGELOG.md`. The Pages workflow runs the same script on every push to
 `main` that touches them.
 
+The page's replicas draw each lane's badge the way the app does: the app's
+glyph on a plate in the lane's color. The glyphs are
+`site/images/glyph-claude.png` and `glyph-chatgpt.png`, cut from the
+installed apps' icons by `swift scripts/site-glyphs.swift site/images`;
+`swift scripts/og-image.swift site/og.png` draws the social card from them.
+
 ## Screenshots
 
 ```sh
