@@ -17,7 +17,7 @@ Only the app reads it; GitHub and the website drop comments.
 -->
 
 ## 1.0.0 — Claude and ChatGPT, side by side
-_2026-11-28_
+_2026-12-01_
 <!-- try: copy lanes add research --provider chatgpt | copy lanes codex --best -->
 
 Lanes now runs ChatGPT accounts too, each in its own lane next to your Claude ones, and every lane says at a glance whose account it is and which app it runs.
