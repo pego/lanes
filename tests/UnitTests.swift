@@ -120,6 +120,23 @@ enum UnitTests {
             equal(r.raw.last?["name"] as? String, "Personal")
         }
 
+        await test("the usage debug log keeps no ids, names or strings") {
+            let orgs = try fixtureJSON("organizations.json")
+            let r = try await usage(organizations: orgs) { id in
+                try fixtureJSON(id.hasSuffix("1") ? "usage-api.json" : "usage-chat.json")
+            }
+            let s = usageDebugSummary(r.raw)
+            equal(s.count, r.raw.count)
+            let text = String(decoding: try JSONSerialization.data(withJSONObject: s), as: UTF8.self)
+            for o in r.raw {
+                expect(!text.contains(o["org"] as! String))
+                expect(!text.contains(o["name"] as! String))
+            }
+            let chat = s.last?["usage"] as? [String: Any]
+            equal((chat?["five_hour"] as? [String: Any])?["utilization"] as? Double, 42)
+            equal((chat?["five_hour"] as? [String: Any])?["resets_at"] as? String, "string")
+        }
+
         await test("usage() survives one organization failing") {
             let orgs = try fixtureJSON("organizations.json")
             let r = try await usage(organizations: orgs) { id in
