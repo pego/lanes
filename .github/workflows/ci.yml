@@ -24,11 +24,10 @@ jobs:
         run: |
           sw_vers
           swiftc --version
-      # Claude profiles' launchers need Claude.app to exist; the tests never
-      # run it, so an empty bundle stands in for Claude Desktop (as test.sh's
-      # own ChatGPT-only setup does for ChatGPT.app).
-      - name: Stand-in Claude Desktop
-        run: sudo mkdir -p /Applications/Claude.app/Contents
+      # Profiles' launchers need their app (Claude.app, ChatGPT.app) to exist;
+      # the tests never run it, so empty bundles stand in for both apps.
+      - name: Stand-in Claude and ChatGPT apps
+        run: sudo mkdir -p /Applications/Claude.app/Contents /Applications/ChatGPT.app/Contents
       - name: The changelog builds
         run: python3 scripts/changelog.py html site/changelog.html /dev/null
       # The same checks scripts/release.sh runs before publishing: unit tests,
