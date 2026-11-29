@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: |
+          sw_vers
+          swiftc --version
+      # Profiles' launchers need their app (Claude.app, ChatGPT.app) to exist;
+      # the tests never run it, so empty bundles stand in for both apps.
+      - name: Stand-in Claude and ChatGPT apps
+        run: sudo mkdir -p /Applications/Claude.app/Contents /Applications/ChatGPT.app/Contents
+      - name: The changelog builds
+        run: python3 scripts/changelog.py html site/changelog.html /dev/null
+      # The same checks scripts/release.sh runs before publishing: unit tests,
+      # the universal build, the bundle, first-launch setup, the curl
+      # installer and `lanes update`, all in a throwaway HOME.
+      - name: Build and test
+        run: zsh scripts/test.sh
