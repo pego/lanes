@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/pego/lanes/discussions
+    about: Ask how something works or float an idea before it becomes an issue.
+  - name: Report a vulnerability
+    url: https://github.com/pego/lanes/security/advisories/new
+    about: Security problems are reported privately, never in an issue.
+  - name: FAQ
+    url: https://github.com/pego/lanes/blob/main/docs/faq.md
+    about: Gatekeeper, sign-in, usage readings and other common questions.

@@ -301,14 +301,38 @@ func parseUsageReply(_ j: [String: Any]) -> Usage {
                  models: models)
 }
 
-// When no organization reports usage, keep the raw replies (no cookies) so the
-// cause can be inspected: ~/Library/Logs/Lanes/usage-debug.json
+// When no organization reports usage, keep what the replies looked like so
+// the cause can be inspected: ~/Library/Logs/Lanes/usage-debug-<profile>.json.
+// Only their shape is kept (keys, numbers, value types), never an
+// organization's id or name, which can hold an email, nor any string value.
 private func writeUsageDebug(dataDir: String, raw: [[String: Any]]) {
     let dir = NSHomeDirectory() + "/Library/Logs/Lanes"
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    let payload: [String: Any] = ["dataDir": dataDir, "date": ISO8601DateFormatter().string(from: Date()), "orgs": raw]
+    let profile = (dataDir as NSString).lastPathComponent
+    let payload: [String: Any] = ["profile": profile, "date": ISO8601DateFormatter().string(from: Date()),
+                                  "orgs": usageDebugSummary(raw)]
     if let d = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
-        try? d.write(to: URL(fileURLWithPath: dir + "/usage-debug-\((dataDir as NSString).lastPathComponent).json"))
+        FileManager.default.createFile(atPath: dir + "/usage-debug-\(profile).json", contents: d,
+                                       attributes: [.posixPermissions: 0o600])
+    }
+}
+
+// The debug log's view of usage()'s raw replies: per organization, its
+// capabilities and the shape of its /usage reply.
+func usageDebugSummary(_ raw: [[String: Any]]) -> [[String: Any]] {
+    func shape(_ v: Any?) -> Any {
+        switch v {
+        case let d as [String: Any]: return d.mapValues { shape($0) }
+        case let a as [Any]: return ["count": a.count, "first": shape(a.first)]
+        case let n as NSNumber: return CFGetTypeID(n) == CFBooleanGetTypeID() ? "bool" : n
+        case is String: return "string"
+        case nil, is NSNull: return NSNull()
+        default: return "\(type(of: v!))"
+        }
+    }
+    return raw.map { o in
+        ["capabilities": (o["capabilities"] as? [Any])?.compactMap { $0 as? String } ?? [],
+         "usage": shape(o["usage"])]
     }
 }
 
