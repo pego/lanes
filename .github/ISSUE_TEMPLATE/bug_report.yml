@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in Lanes doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! A security problem? Please don't file it here: use [Report a vulnerability](https://github.com/pego/lanes/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add a profile named …
+        2. Click …
+        3. See …
+  - type: input
+    id: version
+    attributes:
+      label: Lanes version
+      description: Run `lanes version`, or see Settings → Updates.
+      placeholder: "0.10.0"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac
+      placeholder: macOS 15.2, Apple Silicon
+    validations:
+      required: true
+  - type: dropdown
+    id: app
+    attributes:
+      label: Which app does the profile run?
+      multiple: true
+      options:
+        - Claude
+        - ChatGPT
+        - Not about a profile
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `lanes doctor`
+      description: Run it in the Terminal and paste the output. Remove profile names or anything else you'd rather not share.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots, logs (such as ~/Library/Caches/Lanes/update.log for update problems), or what you already tried. Never paste tokens, cookies or emails.
