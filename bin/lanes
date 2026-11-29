@@ -795,15 +795,67 @@ adopt_strays() {
 # Sets the clone's Finder custom icon to the profile color. Finder icons are
 # metadata — the Developer ID signature stays valid, which is the entire
 # reason clones are safe: Keychain keeps trusting the app.
+#
+# One at a time per clone (a launch, a color change and setup can overlap).
+# The icon is checked after it's set: Finder and the Dock draw a generic
+# folder for a bundle flagged as having a custom icon but missing its `Icon\r`,
+# so a failed attempt is retried once, and then the flag goes rather than
+# stay without its file. The clone then shows its app's own icon, and with no
+# stamp the next launch tries again.
 apply_clone_icon() {
-  local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}" tool tmp
-  tool=$(ensure_tint_tool) || return 0
-  tmp=$(mktemp -d)
-  if make_icns "$claude_app" "$color" "$tmp/icon.icns" "$provider" &&
-     "$tool" seticon "$tmp/icon.icns" "$clone" 2>/dev/null; then
-    print -- "$ICON_VERSION $color" > "$(icon_stamp "$clone")"
-  fi
+  with_lock "$(icon_stamp "$2").lock" draw_clone_icon "$@"
+}
+
+draw_clone_icon() {
+  local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}" tool tmp try why=""
+  local stamp
+  stamp=$(icon_stamp "$clone")
+  tmp=$(mktemp -d) || return 0
+  for try in 1 2; do
+    if ! tool=$(ensure_tint_tool); then
+      why="the icon helper isn't available"
+    elif ! make_icns "$claude_app" "$color" "$tmp/icon.icns" "$provider"; then
+      why="no icon to draw it from"
+    elif ! "$tool" seticon "$tmp/icon.icns" "$clone" 2>/dev/null; then
+      why="the helper couldn't set it"
+    elif ! has_custom_icon "$clone"; then
+      why="its Icon file is missing after setting it"
+    else
+      print -- "$ICON_VERSION $color" > "$stamp"
+      rm -rf "$tmp"
+      return 0
+    fi
+  done
   rm -rf "$tmp"
+  rm -f "$stamp"
+  local shows="its earlier icon"
+  # An older icon that's still there stays; only a flag without its file goes.
+  if ! has_custom_icon "$clone"; then
+    clear_custom_icon_flag "$clone"
+    shows="the plain $(provider_value "$provider" name) icon"
+  fi
+  warn "Couldn't color the icon of ${${clone:t}%.app}: $why. It shows $shows until its next launch tries again."
+  return 0
+}
+
+# The custom-icon bit of a bundle's Finder flags (byte 8 of FinderInfo).
+custom_icon_flagged() {
+  local hex
+  hex=$(xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d ' \n') || return 1
+  (( ${#hex} == 64 && (16#${hex[17,18]} & 4) ))
+}
+
+clear_custom_icon_flag() {
+  local hex byte
+  custom_icon_flagged "$1" || return 0
+  hex=$(xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d ' \n')
+  byte=$(printf %02X $(( 16#${hex[17,18]} & ~4 & 255 )))
+  hex="${hex[1,16]}$byte${hex[19,64]}"
+  if [[ "$hex" == 0## ]]; then
+    xattr -d com.apple.FinderInfo "$1" 2>/dev/null || true
+  else
+    xattr -wx com.apple.FinderInfo "$hex" "$1" 2>/dev/null || true
+  fi
 }
 
 # Beside each clone, what its icon was drawn with: "<ICON_VERSION> <color>".
@@ -826,8 +878,9 @@ clone_icon_current() {
 #   - clone == original but the
 #     self-update wiped its icon  -> re-clone (reclaim APFS sharing + recolor)
 #   - clone ahead of original     -> leave the newer bundle, just restore icon
-#   - icon drawn by an older Lanes
-#     or in another color         -> redraw the icon only
+#   - icon drawn by an older Lanes,
+#     in another color, or flagged
+#     with no Icon file left      -> redraw the icon only
 ensure_clone() {
   local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}"
   local ov cv reclone=0
@@ -838,7 +891,9 @@ ensure_clone() {
     reclone=1
   elif [[ "$ov" != "?" && "$cv" != "?" ]] && version_lt "$cv" "$ov"; then
     reclone=1
-  elif [[ "$cv" == "$ov" ]] && ! has_custom_icon "$clone"; then
+  elif [[ "$cv" == "$ov" ]] && ! has_custom_icon "$clone" && ! custom_icon_flagged "$clone"; then
+    # A self-update replaces the whole bundle, flag and all. A flag left
+    # without its file is a failed icon instead: redrawn below, not re-cloned.
     reclone=1
   fi
 
@@ -1241,6 +1296,10 @@ launch_profile() {
     # identity — the exact cross-profile leak this tool exists to prevent.
     # If focus fails the instance is still up and isolated; the user clicks
     # its Dock tile. We refuse to launch anything unisolated.
+    # An icon that didn't take (a generic folder in the Dock) is redrawn
+    # meanwhile: it's Finder metadata, safe on a running app.
+    [[ -d "$clone" ]] && ! clone_icon_current "$clone" "$color" &&
+      apply_clone_icon "$claude_app" "$clone" "$color" "$provider"
     if tool=$(ensure_tint_tool) && "$tool" focus "$pid" 2>/dev/null; then
       return 0
     fi

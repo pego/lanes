@@ -297,6 +297,76 @@ mkdir -p "$profiles/Default"
 check "an old Default profile is told to rename" says "<New Name>" color default red
 rm -rf "$profiles/Default"
 
+# ---- clone icons -------------------------------------------------------------
+# A stand-in Claude.app that exits as soon as it opens, so profiles really
+# launch (the clone, its icon) without running anything.
+icons=${$(mktemp -d):A}
+icon_lanes="$installed/Contents/Resources/lanes"
+mkdir -p "$icons/Apps/Claude.app/Contents/MacOS" "$icons/Apps/Claude.app/Contents/Resources"
+print -r -- '<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Claude</string>
+<key>CFBundleIdentifier</key><string>io.github.pego.lanes.test-standin</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+</dict></plist>' > "$icons/Apps/Claude.app/Contents/Info.plist"
+print -r -- '#!/bin/sh
+exit 0' > "$icons/Apps/Claude.app/Contents/MacOS/Claude"
+chmod +x "$icons/Apps/Claude.app/Contents/MacOS/Claude"
+cp app/AppIcon.icns "$icons/Apps/Claude.app/Contents/Resources/electron.icns"
+icon_profiles="$icons/Library/Application Support/Lanes/profiles"
+icon_clones="$icons/Library/Application Support/Lanes/apps"
+lanes_icons() { HOME="$icons" LANES_APP_DIRS="$icons/Apps" LANES_WATCH_LABEL="$label-icons" LANES_FROM_CHOOSER=1 zsh "$icon_lanes" "$@" }
+flag_byte() { xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d ' \n' | cut -c17-18 }
+has_icon() { [[ -f "$1/Icon"$'\r' && "$(flag_byte "$1")" == 04 ]] }
+mkdir -p "$icon_profiles/Ico"
+print teal > "$icon_profiles/Ico/.lanes-color"
+ico="$icon_clones/Claude Ico.app"
+lanes_icons launch ico >/dev/null 2>&1
+check "icons: a first launch colors the clone" sh -c 'test -f "$1/Icon"$(printf "\r") && grep -qx "2 teal" "$2/.Claude Ico.app.icon"' _ "$ico" "$icon_clones"
+# What a lost icon leaves: the custom-icon flag and no Icon file, which
+# Finder and the Dock draw as a generic folder.
+rm -f "$ico/Icon"$'\r'
+touch "$ico/Contents/kept"
+check "icons: (a flag with no Icon file)" test "$(flag_byte "$ico")" = 04
+lanes_icons launch ico >/dev/null 2>&1
+check "icons: launch gives it its icon back" has_icon "$ico"
+check "  without re-cloning it" test -e "$ico/Contents/kept"
+check "  and stamps it" grep -qx "2 teal" "$icon_clones/.Claude Ico.app.icon"
+# A helper that can't set icons: the flag must not stay without its file,
+# and no stamp, so the next launch tries again.
+cached_icons="$icons/Library/Caches/Lanes/Lanes Helper.app"
+mv "$cached_icons" "$icons/helper-real.app"
+mkdir -p "$cached_icons/Contents/MacOS" "$cached_icons/Contents/Resources"
+cp app/AppIcon.icns "$cached_icons/Contents/Resources/AppIcon.icns"
+print -r -- '#!/bin/sh
+exit 3' > "$cached_icons/Contents/MacOS/Lanes Helper"
+chmod +x "$cached_icons/Contents/MacOS/Lanes Helper"
+rm -f "$ico/Icon"$'\r'
+check "icons: a failed icon is reported" sh -c 'HOME="$1" LANES_APP_DIRS="$1/Apps" LANES_WATCH_LABEL="$2" LANES_FROM_CHOOSER=1 zsh "$3" launch ico 2>&1 >/dev/null | grep -q "Couldn.t color the icon of Claude Ico"' _ "$icons" "$label-icons" "$icon_lanes"
+check "  and clears the flag" sh -c '[ "$(xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d " \n" | cut -c17-18)" != 04 ]' _ "$ico"
+check "  and leaves no stamp" test ! -e "$icon_clones/.Claude Ico.app.icon"
+rm -rf "$cached_icons"
+mv "$icons/helper-real.app" "$cached_icons"
+lanes_icons launch ico >/dev/null 2>&1
+check "  and the next launch colors it" has_icon "$ico"
+# First launches after an update: every clone is re-iconed (old stamps) and
+# the cached helper is replaced (older than the script), all at once.
+for n in 1 2 3 4 5 6; do
+  mkdir -p "$icon_profiles/Up$n"
+  lanes_icons launch up$n >/dev/null 2>&1
+  print -- "1 orange" > "$icon_clones/.Claude Up$n.app.icon"
+done
+touch -t 200001010000 "$cached_icons/Contents/MacOS/Lanes Helper"
+for n in 1 2 3 4 5 6; do lanes_icons launch up$n >"$icons/up$n.log" 2>&1 & done
+wait
+check "icons: concurrent first launches after an update all get their icon" sh -c 'for n in 1 2 3 4 5 6; do c="$1/Claude Up$n.app"; test -f "$c/Icon"$(printf "\r") && grep -qx "2 orange" "$1/.Claude Up$n.app.icon" || exit 1; done' _ "$icon_clones"
+check "  all colored, none plain" sh -c '! cat "$1"/up*.log | grep -q "Could not color\|Couldn.t color"' _ "$icons"
+check "  and the helper was replaced" sh -c 'test "$(stat -f %Sm -t %Y "$1/Contents/MacOS/Lanes Helper")" != 2000 && "$1/Contents/MacOS/Lanes Helper" focus 999999; [ $? = 3 ]' _ "$cached_icons"
+check "  with nothing left beside it" sh -c '[ "$(ls -A "$1")" = "Lanes Helper.app" ]' _ "$icons/Library/Caches/Lanes"
+launchctl bootout "gui/$(id -u)/$label-icons" 2>/dev/null
+rm -rf "$icons"
+
 # ---- setup with ChatGPT and no Claude Desktop --------------------------------
 # Apps are only needed for their launchers: ChatGPT's are refreshed, Claude's
 # wait for Claude.app, and setup says it's waiting for it.
