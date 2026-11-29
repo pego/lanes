@@ -1117,8 +1117,10 @@ enum UnitTests {
                 }
             }
             // The real icons, when the apps are here: their plate and glyph sit
-            // where the style says (so the plate goes to the lane color).
-            for p in [Providers.claude, Providers.chatgpt] as [any Provider] where p.isInstalled {
+            // where the style says (so the plate goes to the lane color). Only
+            // the real app: CI's empty stand-in bundles have no icon of their own.
+            for p in [Providers.claude, Providers.chatgpt] as [any Provider]
+            where p.isInstalled && Bundle(path: p.appPath)?.bundleIdentifier == p.bundleID {
                 let lane = ProfileColor.named("blue")
                 guard let cg = recolorPlate(p.icon, px: 256, lane: lane.rgb, style: p.iconStyle),
                       let data = cg.dataProvider?.data as Data? else { continue }
