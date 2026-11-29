@@ -91,11 +91,29 @@ so `codesign --verify` still passes and logins survive. The Dock honors it
 too. The window draws its lane icons with the same code, so what you see in
 Lanes is exactly what you'll find in the Dock.
 
+**A clone is never changed after it's launched.** macOS App Management
+(System Settings → Privacy & Security → App Management) stops an app from
+modifying another developer's app once that app has run, and a Finder icon
+counts: setting one on a launched clone is refused, and so is clearing its
+Finder flag. A refused attempt can leave the bundle marked as having a
+custom icon with no icon file, which Finder and the Dock draw as a blue
+folder. Lanes is ad-hoc signed, so a permission granted to it wouldn't
+survive its next update, and Lanes doesn't ask for one. A copy that has
+never run can still be changed, and a launched bundle can still be moved
+or deleted. So when a clone's icon has to change, Lanes makes a fresh APFS
+copy beside it (from the installed app, or from the clone itself if it
+updated past it), icons the copy, checks that the icon took, and swaps it
+in. A copy whose icon didn't take is left without the custom-icon mark, so
+it shows the app's own icon, never a folder. None of this happens while
+the clone is running: a new color waits for its next launch. Launchers are
+Lanes' own applets and are rebuilt from scratch, so they don't have this
+problem.
+
 Beside each clone, a small stamp records how its icon was drawn. When that
-changes (a new color, or a new way of drawing icons, as in 1.0), the clone
-is re-iconed on its next launch; launchers are redrawn when a new version
-of Lanes first opens. The Default profile is your own install, and Lanes
-never touches its icon.
+changes (a new color, or a new way of drawing icons, as in 1.0), or the
+icon is missing, the clone gets a fresh, re-iconed copy on its next launch.
+Launchers are redrawn when a new version of Lanes first opens. The Default
+profile is your own install, and Lanes never touches its icon.
 
 ### Launching
 
@@ -150,6 +168,9 @@ On launch, `lanes` only ever moves a clone **forward**:
 - **Same version as the original again** (your main Claude caught up):
   clone it again once. This restores APFS block sharing and the profile
   color, which an update wipes.
+- **A new icon** (a new color, or a lost one): a fresh copy, from the
+  original when it's the same version and from the clone itself when it's
+  newer, as described [above](#color-without-breaking-the-signature).
 
 ### Links find their way home
 
