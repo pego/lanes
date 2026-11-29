@@ -792,50 +792,45 @@ adopt_strays() {
   done
 }
 
-# Sets the clone's Finder custom icon to the profile color. Finder icons are
+# A clone wears the profile color as its Finder custom icon. Finder icons are
 # metadata — the Developer ID signature stays valid, which is the entire
 # reason clones are safe: Keychain keeps trusting the app.
 #
-# One at a time per clone (a launch, a color change and setup can overlap).
-# The icon is checked after it's set: Finder and the Dock draw a generic
-# folder for a bundle flagged as having a custom icon but missing its `Icon\r`,
-# so a failed attempt is retried once, and then the flag goes rather than
-# stay without its file. The clone then shows its app's own icon, and with no
-# stamp the next launch tries again.
-apply_clone_icon() {
-  with_lock "$(icon_stamp "$2").lock" draw_clone_icon "$@"
-}
+# A clone is never changed once it's there. macOS App Management (Privacy &
+# Security) stops an app without that permission from modifying another
+# app's bundle once that app has been launched: setting a launched clone's
+# icon is refused, and so is clearing its Finder flag, and a refused setIcon
+# can leave the custom-icon flag with no Icon file, which the Dock draws as
+# a blue folder. Lanes is ad-hoc signed, so a grant wouldn't survive an
+# update. A copy that was never launched can be changed, and the launched
+# bundle can still be moved and deleted. So every change (a new version, a
+# new color, a redrawn icon) is a fresh APFS copy, iconed beside the clone
+# and swapped in, and only while the clone isn't running.
 
-draw_clone_icon() {
-  local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}" tool tmp try why=""
-  local stamp
-  stamp=$(icon_stamp "$clone")
-  tmp=$(mktemp -d) || return 0
+# Sets the profile icon on a bundle that was never launched. Checked after
+# it's set and retried once. On failure the bundle is left with no
+# custom-icon flag rather than a flag without its file; REPLY says why.
+icon_bundle() {
+  local claude_app="$1" bundle="$2" color="$3" provider="${4:-claude}" tool tmp try
+  REPLY=""
+  tmp=$(mktemp -d) || { REPLY="no temporary folder"; return 1 }
   for try in 1 2; do
     if ! tool=$(ensure_tint_tool); then
-      why="the icon helper isn't available"
+      REPLY="the icon helper isn't available"
     elif ! make_icns "$claude_app" "$color" "$tmp/icon.icns" "$provider"; then
-      why="no icon to draw it from"
-    elif ! "$tool" seticon "$tmp/icon.icns" "$clone" 2>/dev/null; then
-      why="the helper couldn't set it"
-    elif ! has_custom_icon "$clone"; then
-      why="its Icon file is missing after setting it"
+      REPLY="no icon to draw it from"
+    elif ! "$tool" seticon "$tmp/icon.icns" "$bundle" 2>/dev/null; then
+      REPLY="the helper couldn't set it"
+    elif ! has_custom_icon "$bundle"; then
+      REPLY="its Icon file is missing after setting it"
     else
-      print -- "$ICON_VERSION $color" > "$stamp"
       rm -rf "$tmp"
       return 0
     fi
   done
   rm -rf "$tmp"
-  rm -f "$stamp"
-  local shows="its earlier icon"
-  # An older icon that's still there stays; only a flag without its file goes.
-  if ! has_custom_icon "$clone"; then
-    clear_custom_icon_flag "$clone"
-    shows="the plain $(provider_value "$provider" name) icon"
-  fi
-  warn "Couldn't color the icon of ${${clone:t}%.app}: $why. It shows $shows until its next launch tries again."
-  return 0
+  has_custom_icon "$bundle" || clear_custom_icon_flag "$bundle"
+  return 1
 }
 
 # The custom-icon bit of a bundle's Finder flags (byte 8 of FinderInfo).
@@ -859,8 +854,8 @@ clear_custom_icon_flag() {
 }
 
 # Beside each clone, what its icon was drawn with: "<ICON_VERSION> <color>".
-# A clone whose stamp is older (or missing: drawn by a Lanes before 1.0) is
-# re-iconed on its next launch, once.
+# A clone whose stamp is older (or missing: drawn by a Lanes before 1.0, or a
+# failed icon) gets a fresh, re-iconed copy on its next launch.
 icon_stamp() { print -- "${1:h}/.${1:t}.icon" }
 
 clone_icon_current() {
@@ -868,54 +863,109 @@ clone_icon_current() {
   has_custom_icon "$clone" && [[ "$(cat "$(icon_stamp "$clone")" 2>/dev/null)" == "$ICON_VERSION $color" ]]
 }
 
-# Brings the profile's Claude.app clone into a good state WITHOUT ever
-# downgrading it. A profile self-updates via Squirrel into this very clone, so
-# the clone may legitimately be AHEAD of /Applications; re-cloning from the
+# Any process running from the clone, with its profile or without (a stray).
+# The path goes in through the environment: a grep for it would find itself.
+clone_running() {
+  ps -axo command= 2>/dev/null |
+    LANES_CLONE_EXE="$1/Contents/MacOS/" awk 'index($0, ENVIRON["LANES_CLONE_EXE"]) { found = 1 } END { exit !found }'
+}
+
+# Brings the profile's app clone into a good state WITHOUT ever downgrading
+# it. A Claude profile self-updates via Squirrel into this very clone, so the
+# clone may legitimately be AHEAD of the installed app; re-cloning from the
 # older original would revert that update and trap the app in a re-download
-# loop. Rules:
-#   - clone missing              -> clone
-#   - clone older than original  -> re-clone (move it forward)
-#   - clone == original but the
-#     self-update wiped its icon  -> re-clone (reclaim APFS sharing + recolor)
-#   - clone ahead of original     -> leave the newer bundle, just restore icon
-#   - icon drawn by an older Lanes,
-#     in another color, or flagged
-#     with no Icon file left      -> redraw the icon only
+# loop. A new bundle comes from:
+#   - the installed app: no clone yet, the clone is older, or it's the same
+#     version and needs a new icon (which also reclaims APFS sharing)
+#   - the clone itself: it's ahead and needs a new icon
+# Nothing to do when the clone is current and its icon is the profile's.
+# Several launches can get here at once: one at a time per clone, and each
+# decides again once it has the lock.
 ensure_clone() {
   local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}"
-  local ov cv reclone=0
-  ov=$(app_version "$claude_app")
-  cv=$(app_version "$clone")
-
-  if [[ ! -d "$clone" ]]; then
-    reclone=1
-  elif [[ "$ov" != "?" && "$cv" != "?" ]] && version_lt "$cv" "$ov"; then
-    reclone=1
-  elif [[ "$cv" == "$ov" ]] && ! has_custom_icon "$clone" && ! custom_icon_flagged "$clone"; then
-    # A self-update replaces the whole bundle, flag and all. A flag left
-    # without its file is a failed icon instead: redrawn below, not re-cloned.
-    reclone=1
-  fi
-
+  [[ -d "$clone" ]] && clone_icon_current "$clone" "$color" &&
+    ! clone_older "$claude_app" "$clone" && return 0
   # Claude's updater can replace the clone in place as root (seen on
-  # 2.26454.2), leaving a bundle we can neither refresh nor re-icon; the rm
-  # would fail file by file and the launch would die silently.
-  if [[ -d "$clone" ]] && { (( reclone )) || ! clone_icon_current "$clone" "$color" }; then
+  # 2.26454.2), leaving a bundle we can neither copy over nor delete.
+  if [[ -d "$clone" ]]; then
     [[ -z "$(find "$clone" ! -user "$USER" -print -quit 2>/dev/null)" ]] ||
       err "Profile app clone is not owned by you ($(provider_value "$provider" name)'s updater ran as root). Fix: sudo rm -rf '$clone'"
   fi
+  mkdir -p "${clone:h}"
+  with_lock "$(icon_stamp "$clone").lock" refresh_clone "$@"
+}
 
-  if (( reclone )); then
-    info "Refreshing profile app clone (APFS copy-on-write)…"
-    rm -rf "$clone"
-    mkdir -p "${clone:h}"
-    /bin/cp -Rc "$claude_app" "$clone" 2>/dev/null || /bin/cp -R "$claude_app" "$clone"
-    apply_clone_icon "$claude_app" "$clone" "$color" "$provider"
-  elif ! clone_icon_current "$clone" "$color"; then
-    # Clone is at/ahead of /Applications (self-updated) — keep the newer bundle
-    # intact and only restore (or redraw) its icon.
-    apply_clone_icon "$claude_app" "$clone" "$color" "$provider"
+# The clone is older than the installed app, or unreadable.
+clone_older() {
+  local ov cv
+  ov=$(app_version "$1") cv=$(app_version "$2")
+  [[ "$cv" == "?" ]] && return 0
+  [[ "$ov" != "?" ]] && version_lt "$cv" "$ov"
+}
+
+# Under the clone's lock: see ensure_clone.
+refresh_clone() {
+  local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}"
+  local src must=0 stamp new old name
+  stamp=$(icon_stamp "$clone")
+  name="${${clone:t}%.app}"
+  if [[ ! -d "$clone" ]] || clone_older "$claude_app" "$clone"; then
+    src="$claude_app" must=1
+  elif clone_icon_current "$clone" "$color"; then
+    return 0
+  elif [[ "$(app_version "$clone")" == "$(app_version "$claude_app")" ]]; then
+    src="$claude_app"
+  else
+    src="$clone"
   fi
+  # Never swap a bundle out from under a running app. A stray (started
+  # without its profile) is re-homed first; the next launch does it.
+  if [[ -d "$clone" ]] && clone_running "$clone"; then
+    return 0
+  fi
+  new="${clone:h}/.$name.new-$$.app"
+  old="${clone:h}/.$name.old-$$.app"
+  rm -rf "$new" "$old"
+  [[ "$src" == "$claude_app" ]] && info "Refreshing profile app clone (APFS copy-on-write)…"
+  if ! { /bin/cp -Rc "$src" "$new" 2>/dev/null || /bin/cp -R "$src" "$new" 2>/dev/null }; then
+    rm -rf "$new"
+    warn "Couldn't copy $(provider_value "$provider" name) for $name."
+    return 0
+  fi
+  if icon_bundle "$claude_app" "$new" "$color" "$provider"; then
+    swap_bundle "$new" "$clone" "$old" || return 0
+    print -- "$ICON_VERSION $color" > "$stamp"
+    return 0
+  fi
+  local why="$REPLY"
+  if (( ! must )) && has_custom_icon "$clone"; then
+    # The clone it would replace still has an icon, if an older one.
+    rm -rf "$new"
+    warn "Couldn't redraw the icon of $name: $why. It keeps its current icon until its next launch tries again."
+    return 0
+  fi
+  swap_bundle "$new" "$clone" "$old" || return 0
+  rm -f "$stamp"
+  warn "Couldn't color the icon of $name: $why. It shows the plain $(provider_value "$provider" name) icon until its next launch tries again."
+}
+
+# Puts bundle $1 at $2, moving what's there to $3 and then deleting it. On a
+# failure, the clone that was there stays.
+swap_bundle() {
+  local new="$1" clone="$2" old="$3"
+  if [[ -e "$clone" ]] && ! mv "$clone" "$old" 2>/dev/null; then
+    rm -rf "$new"
+    warn "Couldn't replace ${clone:t}; it stays as it is."
+    return 1
+  fi
+  if ! mv "$new" "$clone" 2>/dev/null; then
+    [[ -e "$old" ]] && mv "$old" "$clone" 2>/dev/null
+    rm -rf "$new"
+    warn "Couldn't replace ${clone:t}; it stays as it is."
+    return 1
+  fi
+  rm -rf "$old" 2>/dev/null || true
+  return 0
 }
 
 color_of_profile() {
@@ -1295,11 +1345,9 @@ launch_profile() {
     # with no --user-data-dir and no CLAUDE_CONFIG_DIR, i.e. on the DEFAULT
     # identity — the exact cross-profile leak this tool exists to prevent.
     # If focus fails the instance is still up and isolated; the user clicks
-    # its Dock tile. We refuse to launch anything unisolated.
-    # An icon that didn't take (a generic folder in the Dock) is redrawn
-    # meanwhile: it's Finder metadata, safe on a running app.
-    [[ -d "$clone" ]] && ! clone_icon_current "$clone" "$color" &&
-      apply_clone_icon "$claude_app" "$clone" "$color" "$provider"
+    # its Dock tile. We refuse to launch anything unisolated. A running
+    # clone is never changed (see ensure_clone): a new icon waits for its
+    # next launch.
     if tool=$(ensure_tint_tool) && "$tool" focus "$pid" 2>/dev/null; then
       return 0
     fi
@@ -2119,9 +2167,15 @@ cmd_color() {
 
   local clone
   clone=$(clone_of_profile "$data_dir")
+  # A new bundle in the new color (see ensure_clone), or, while it runs, on
+  # its next launch.
   if [[ -d "$clone" ]]; then
-    apply_clone_icon "$claude_app" "$clone" "$color" "$provider"
-    ok "Profile app icon updated. (Takes effect on next launch if running.)"
+    if clone_running "$clone"; then
+      ok "Profile app icon changes the next time it starts. (It's running now.)"
+    else
+      ensure_clone "$claude_app" "$clone" "$color" "$provider"
+      ok "Profile app icon updated. (Finder/Dock may take a moment to refresh.)"
+    fi
   fi
 }
 

@@ -299,7 +299,10 @@ rm -rf "$profiles/Default"
 
 # ---- clone icons -------------------------------------------------------------
 # A stand-in Claude.app that exits as soon as it opens, so profiles really
-# launch (the clone, its icon) without running anything.
+# launch (the clone, its icon) without running anything. It isn't protected
+# by App Management (unsigned, never launched by LaunchServices), so these
+# checks can't see a refused write: they check that a clone is never
+# written to in place, but replaced by a fresh bundle (a new inode).
 icons=${$(mktemp -d):A}
 icon_lanes="$installed/Contents/Resources/lanes"
 mkdir -p "$icons/Apps/Claude.app/Contents/MacOS" "$icons/Apps/Claude.app/Contents/Resources"
@@ -311,14 +314,24 @@ print -r -- '<?xml version="1.0" encoding="UTF-8"?>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 </dict></plist>' > "$icons/Apps/Claude.app/Contents/Info.plist"
 print -r -- '#!/bin/sh
+[ "$1" = --hold ] && sleep 30
 exit 0' > "$icons/Apps/Claude.app/Contents/MacOS/Claude"
 chmod +x "$icons/Apps/Claude.app/Contents/MacOS/Claude"
 cp app/AppIcon.icns "$icons/Apps/Claude.app/Contents/Resources/electron.icns"
 icon_profiles="$icons/Library/Application Support/Lanes/profiles"
 icon_clones="$icons/Library/Application Support/Lanes/apps"
-lanes_icons() { HOME="$icons" LANES_APP_DIRS="$icons/Apps" LANES_WATCH_LABEL="$label-icons" LANES_FROM_CHOOSER=1 zsh "$icon_lanes" "$@" }
+# Waits for every stand-in it started to exit: a clone is only replaced
+# while nothing runs from it, so a launch right after one would skip it.
+lanes_icons() {
+  HOME="$icons" LANES_APP_DIRS="$icons/Apps" LANES_WATCH_LABEL="$label-icons" LANES_FROM_CHOOSER=1 zsh "$icon_lanes" "$@"
+  local rc=$? i
+  for i in {1..50}; do pgrep -f "$icons/Library/Application Support/Lanes/apps/" >/dev/null || break; sleep 0.1; done
+  return $rc
+}
 flag_byte() { xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d ' \n' | cut -c17-18 }
 has_icon() { [[ -f "$1/Icon"$'\r' && "$(flag_byte "$1")" == 04 ]] }
+inode() { stat -f %i "$1" }
+no_leftovers() { [[ -z "$(ls -A "$icon_clones" | grep -E '\.(new|old)-[0-9]+\.app$')" ]] }
 mkdir -p "$icon_profiles/Ico"
 print teal > "$icon_profiles/Ico/.lanes-color"
 ico="$icon_clones/Claude Ico.app"
@@ -327,12 +340,32 @@ check "icons: a first launch colors the clone" sh -c 'test -f "$1/Icon"$(printf 
 # What a lost icon leaves: the custom-icon flag and no Icon file, which
 # Finder and the Dock draw as a generic folder.
 rm -f "$ico/Icon"$'\r'
-touch "$ico/Contents/kept"
 check "icons: (a flag with no Icon file)" test "$(flag_byte "$ico")" = 04
+before=$(inode "$ico")
 lanes_icons launch ico >/dev/null 2>&1
 check "icons: launch gives it its icon back" has_icon "$ico"
-check "  without re-cloning it" test -e "$ico/Contents/kept"
+check "  on a fresh bundle, not written in place" test "$(inode "$ico")" != "$before"
 check "  and stamps it" grep -qx "2 teal" "$icon_clones/.Claude Ico.app.icon"
+check "  leaving nothing beside it" no_leftovers
+# A clone that updated itself past the installed app: its new icon comes on
+# a copy of itself, never on the older installed app.
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 2.0" "$ico/Contents/Info.plist"
+touch "$ico/Contents/own-update"
+print -- "1 teal" > "$icon_clones/.Claude Ico.app.icon"
+before=$(inode "$ico")
+lanes_icons launch ico >/dev/null 2>&1
+check "icons: a clone ahead of the app keeps its version" sh -c '[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1/Contents/Info.plist")" = 2.0 ] && test -e "$1/Contents/own-update"' _ "$ico"
+check "  on a fresh bundle with its icon" sh -c 'test "$(stat -f %i "$1")" != "$2" && test -f "$1/Icon"$(printf "\r") && grep -qx "2 teal" "$3/.Claude Ico.app.icon"' _ "$ico" "$before" "$icon_clones"
+# A running clone is left as it is; the new color comes on its next launch.
+"$ico/Contents/MacOS/Claude" --hold &
+held=$!
+before=$(inode "$ico")
+check "icons: color on a running clone waits" sh -c 'HOME="$1" LANES_APP_DIRS="$1/Apps" LANES_FROM_CHOOSER=1 zsh "$2" color ico pink 2>&1 | grep -q "changes the next time it starts"' _ "$icons" "$icon_lanes"
+check "  and leaves its bundle alone" sh -c 'test "$(stat -f %i "$1")" = "$2" && grep -qx "2 teal" "$3/.Claude Ico.app.icon"' _ "$ico" "$before" "$icon_clones"
+kill $held 2>/dev/null; wait $held 2>/dev/null
+lanes_icons launch ico >/dev/null 2>&1
+check "  until it launches again" grep -qx "2 pink" "$icon_clones/.Claude Ico.app.icon"
+check "color: a stopped clone gets it at once" sh -c 'HOME="$1" LANES_APP_DIRS="$1/Apps" LANES_FROM_CHOOSER=1 zsh "$2" color ico teal >/dev/null 2>&1 && grep -qx "2 teal" "$3/.Claude Ico.app.icon" && test -f "$4/Icon"$(printf "\r")' _ "$icons" "$icon_lanes" "$icon_clones" "$ico"
 # A helper that can't set icons: the flag must not stay without its file,
 # and no stamp, so the next launch tries again.
 cached_icons="$icons/Library/Caches/Lanes/Lanes Helper.app"
@@ -344,8 +377,10 @@ exit 3' > "$cached_icons/Contents/MacOS/Lanes Helper"
 chmod +x "$cached_icons/Contents/MacOS/Lanes Helper"
 rm -f "$ico/Icon"$'\r'
 check "icons: a failed icon is reported" sh -c 'HOME="$1" LANES_APP_DIRS="$1/Apps" LANES_WATCH_LABEL="$2" LANES_FROM_CHOOSER=1 zsh "$3" launch ico 2>&1 >/dev/null | grep -q "Couldn.t color the icon of Claude Ico"' _ "$icons" "$label-icons" "$icon_lanes"
+lanes_icons version >/dev/null 2>&1
 check "  and clears the flag" sh -c '[ "$(xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d " \n" | cut -c17-18)" != 04 ]' _ "$ico"
 check "  and leaves no stamp" test ! -e "$icon_clones/.Claude Ico.app.icon"
+check "  nor anything beside it" no_leftovers
 rm -rf "$cached_icons"
 mv "$icons/helper-real.app" "$cached_icons"
 lanes_icons launch ico >/dev/null 2>&1
@@ -364,6 +399,7 @@ check "icons: concurrent first launches after an update all get their icon" sh -
 check "  all colored, none plain" sh -c '! cat "$1"/up*.log | grep -q "Could not color\|Couldn.t color"' _ "$icons"
 check "  and the helper was replaced" sh -c 'test "$(stat -f %Sm -t %Y "$1/Contents/MacOS/Lanes Helper")" != 2000 && "$1/Contents/MacOS/Lanes Helper" focus 999999; [ $? = 3 ]' _ "$cached_icons"
 check "  with nothing left beside it" sh -c '[ "$(ls -A "$1")" = "Lanes Helper.app" ]' _ "$icons/Library/Caches/Lanes"
+check "  and no half-swapped clone" no_leftovers
 launchctl bootout "gui/$(id -u)/$label-icons" 2>/dev/null
 rm -rf "$icons"
 
