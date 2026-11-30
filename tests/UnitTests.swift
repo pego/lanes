@@ -714,13 +714,25 @@ enum UnitTests {
             let plus = Usage(limits: [UsageLimit(key: "secondary", label: "Week", used: 80, reset: now + 86400, window: 604800),
                                       UsageLimit(key: "primary", label: "5 hours", used: 20, reset: now + 3600, window: 18000)])
             equal(plus.shortest?.key, "primary")
+            let calm = Usage(fiveHour: 41, sevenDay: 50)
             // Claude only: the text it has always had.
-            equal(MenuBarGlyph.image([claude, nil, Usage(error: "not signed in")]).accessibilityDescription,
+            equal(MenuBarGlyph.image([calm, nil, Usage(error: "not signed in")]).accessibilityDescription,
                   "Lanes: busiest profile at 41% of its 5-hour limit")
             equal(MenuBarGlyph.image([]).accessibilityDescription, "Lanes")
-            equal(MenuBarGlyph.image([claude, monthly]).accessibilityDescription,
+            equal(MenuBarGlyph.image([calm, monthly]).accessibilityDescription,
                   "Lanes: busiest profile at 60% of its 30-day limit")
-            equal(MenuBarGlyph.image([claude, plus]).accessibilityDescription,
+            equal(MenuBarGlyph.image([calm, plus]).accessibilityDescription,
+                  "Lanes: busiest profile at 80% of its weekly limit")
+            // A week at 75% or more outranks a quieter 5 hours…
+            equal(MenuBarGlyph.image([claude]).accessibilityDescription,
+                  "Lanes: busiest profile at 95% of its weekly limit")
+            // …but not a busier one, and not below 75%.
+            equal(MenuBarGlyph.image([Usage(fiveHour: 97, sevenDay: 95)]).accessibilityDescription,
+                  "Lanes: busiest profile at 97% of its 5-hour limit")
+            equal(MenuBarGlyph.image([Usage(fiveHour: 2, sevenDay: 71)]).accessibilityDescription,
+                  "Lanes: busiest profile at 2% of its 5-hour limit")
+            // An errored profile's numbers don't count.
+            equal(MenuBarGlyph.image([calm, Usage(limits: claude.limits, error: "timed out")]).accessibilityDescription,
                   "Lanes: busiest profile at 41% of its 5-hour limit")
         }
 

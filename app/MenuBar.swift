@@ -20,11 +20,17 @@ enum MenuBarGlyph {
     static let maxLanes = 3
 
     // One lane per profile, filled to its shortest limit (nil when there's
-    // no reading); the percentage is the busiest of those.
+    // no reading); the percentage is the busiest of those. A longer limit
+    // (a week) at 75% or more outranks them: it's the one about to stop a
+    // profile, and a 5-hour 2% would hide it.
     static func image(_ usages: [Usage?]) -> NSImage {
         let limits = usages.map { u -> UsageLimit? in u?.error == nil ? u?.shortest : nil }
         let busiest = limits.compactMap { $0 }.filter { $0.used != nil }.max { $0.used! < $1.used! }
-        return image(levels: limits.map { $0?.used }, percent: busiest?.used, limitNoun: busiest?.noun ?? "5-hour limit")
+        let near = usages.flatMap { u -> [UsageLimit] in u?.error == nil ? u?.limits ?? [] : [] }
+            .filter { ($0.used ?? 0) >= 75 }.max { $0.used! < $1.used! }
+        // Ties go to the shortest limit, the one the lanes show.
+        let shown = [busiest, near].compactMap { $0 }.max { $0.used! < $1.used! }
+        return image(levels: limits.map { $0?.used }, percent: shown?.used, limitNoun: shown?.noun ?? "5-hour limit")
     }
 
     // Up to three lanes, keeping the profiles' order; with more profiles, the
@@ -100,22 +106,29 @@ struct MenuPanel: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 6)
             }
-            // One card per app with a choice; named only when there's more
-            // than one. ⌥⌘B opens Claude's best, so only its card shows it.
+            // One card per app with a choice, side by side. ⌥⌘B opens
+            // Claude's best, so only its card carries it.
             let cards = store.roomiestPerProvider
-            ForEach(cards) { best in
-                RoomiestCard(profile: best,
-                             running: store.running.contains(best.id),
-                             usage: store.usage[best.id],
-                             shortcut: store.bestShortcutEnabled && best.providerID == Providers.claude.id,
-                             appName: cards.count > 1 ? best.provider.name : nil) {
-                    store.launch(best); closePanel()
+            if !cards.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(cards) { best in
+                        RoomiestCard(profile: best,
+                                     running: store.running.contains(best.id),
+                                     usage: store.usage[best.id],
+                                     shortcut: store.bestShortcutEnabled && best.providerID == Providers.claude.id,
+                                     wide: cards.count == 1) {
+                            store.launch(best); closePanel()
+                        }
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
             }
-            // Grouped by app, under its name, once there's more than one.
+            // Grouped by app, under its name, once there's more than one;
+            // scrolling once the lanes are taller than the screen allows.
             let groups = store.profilesByProvider
+            CappedHeight(max: maxListHeight) {
+            ScrollView(.vertical) {
             VStack(spacing: 0) {
                 ForEach(groups, id: \.provider.id) { group in
                     if groups.count > 1 {
@@ -138,6 +151,8 @@ struct MenuPanel: View {
             }
             .padding(.horizontal, 4)
             .padding(.bottom, 6)
+            }
+            }
             if let v = store.availableUpdate, !store.autoUpdate || store.isUpdating || store.updateError != nil {
                 updateBar(v)
             } else if let v = store.updatedTo {
@@ -265,6 +280,12 @@ struct MenuPanel: View {
         )
     }
 
+    // What the lanes may take of the screen the panel opens on, leaving
+    // room for the header, the cards, a banner and the footer.
+    private var maxListHeight: CGFloat {
+        max(240, (NSScreen.main?.visibleFrame.height ?? 900) - 300)
+    }
+
     private func closePanel() { NSApp.keyWindow?.orderOut(nil) }
 
     private func show(_ id: String) {
@@ -274,52 +295,76 @@ struct MenuPanel: View {
     }
 }
 
-// The lane with the most headroom in its first limit (Claude's 5-hour one), and a one-click way into it.
+// Its content's height, up to `max`: a ScrollView inside hugs its lanes
+// until they'd be taller than that, then scrolls. Measured during layout,
+// so the panel (and a snapshot's fitting size) is right on the first pass.
+struct CappedHeight: Layout {
+    let max: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let s = subviews.first else { return .zero }
+        let ideal = s.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? ideal.width, height: min(ideal.height, max))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+// The lane with the most headroom in its first limit (Claude's 5-hour one),
+// one click away: a compact card, two side by side when both apps have a
+// choice. Alone, it has the room for its shortcut.
 struct RoomiestCard: View {
     let profile: Profile
     let running: Bool
     let usage: Usage?
     let shortcut: Bool
-    // With more than one card, the app it's for: "MOST ROOM · CHATGPT".
-    var appName: String? = nil
+    var wide = true
     let open: () -> Void
+    @State private var hovering = false
 
     private var tint: Color { profile.color.swatch }
     private var left: Int { max(0, 100 - Int((usage?.primary?.used ?? 0).rounded())) }
     private var limitName: String { usage?.primary?.tag ?? "5h" }
 
     var body: some View {
-        HStack(spacing: 12) {
-            AppBadge(profile: profile, size: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(appName.map { "MOST ROOM · \($0.uppercased())" } ?? "MOST ROOM")
-                    .font(.system(size: 9, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(tint)
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(profile.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+        Button(action: open) {
+            HStack(spacing: 8) {
+                AppBadge(profile: profile, size: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("MOST ROOM")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .tracking(0.7)
+                        .foregroundStyle(tint)
+                    Text(profile.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
                     Text("\(left)% of \(limitName) left")
-                        .font(.caption.monospacedDigit())
+                        .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 2)
+                if hovering {
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(tint)
+                } else if wide && shortcut {
+                    KeyCap(keys: "⌥⌘B")
                 }
             }
-            Spacer(minLength: 6)
-            VStack(alignment: .trailing, spacing: 3) {
-                Button(running ? "Focus" : "Open", action: open)
-                    .buttonStyle(.borderedProminent)
-                    .tint(tint)
-                    .controlSize(.small)
-                if shortcut { KeyCap(keys: "⌥⌘B") }
-            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 9).fill(tint.opacity(hovering ? 0.24 : 0.14)))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(tint.opacity(0.28)))
+            .contentShape(RoundedRectangle(cornerRadius: 9))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 11)
-                .fill(LinearGradient(colors: [tint.opacity(0.22), tint.opacity(0.08)],
-                                     startPoint: .leading, endPoint: .trailing))
-        )
-        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(tint.opacity(0.25)))
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("\(running ? "Focus" : "Open") \(profile.name): the \(profile.provider.name) profile with the most room"
+              + (shortcut ? " (⌥⌘B)" : ""))
+        .accessibilityLabel("\(running ? "Focus" : "Open") \(profile.name), most room: \(left)% of \(limitName) left")
     }
 }
 

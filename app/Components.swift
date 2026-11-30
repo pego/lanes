@@ -175,7 +175,8 @@ struct MeterCell: View {
                       pace: elapsedFraction(reset: reset, window: window),
                       projected: forecast?.atReset,
                       height: compact ? 5 : 6)
-            Text(resetText(reset) ?? " ")
+            // No reset yet: the window (Claude's 5 hours) only starts with use.
+            Text(resetText(reset) ?? (reset == nil && value != nil ? "starts when used" : " "))
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)

@@ -76,8 +76,9 @@ limit will run out first: *Used up ~15:40 at this pace*.
 
 Lanes lives in the menu bar, with no Dock icon. The icon is a tiny stack of
 lanes, one gauge per profile filled to its shortest limit (the 5-hour one,
-for Claude), next to the busiest percentage. It turns orange at 75% and red
-at 90%.
+for Claude), next to the busiest percentage. A weekly limit at 75% or more
+takes over the number, since that's the one about to stop you. It turns
+orange at 75% and red at 90%.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/menubar-dark.png">
@@ -89,8 +90,9 @@ Open it and the profile with the **most room** comes first: one click (or
 running. Below it, every lane with its meters. Click one to launch or focus
 it; right-click to change its color, find its data or remove it. With both
 apps, the lanes are grouped by app and each app gets its own most-room
-card, since one app's room says nothing about the other's. <kbd>⌥⌘B</kbd>
-stays on Claude.
+card, side by side, since one app's room says nothing about the other's.
+<kbd>⌥⌘B</kbd> stays on Claude. With many profiles, the lanes scroll and
+the panel stays on screen.
 
 **Alerts** arrive at 80% and 95% of each limit (both levels are yours to
 change in Settings), and name the profile of the same app with the most
