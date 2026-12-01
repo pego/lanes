@@ -140,7 +140,7 @@ Or download **Lanes.dmg** below and drag Lanes into Applications. It's not notar
 
 {to_markdown(e)}
 
-*Lanes is an independent project, not affiliated with or endorsed by Anthropic.*""")
+*Lanes is an independent project, not affiliated with or endorsed by Anthropic or OpenAI.*""")
     elif len(argv) == 3 and argv[0] == "html":
         template = Path(argv[1]).read_text(encoding="utf-8")
         marker = "<!-- releases -->"
