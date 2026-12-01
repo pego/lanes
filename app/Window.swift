@@ -71,14 +71,14 @@ struct LanesWindow: View {
         .onReceive(store.$removeRequest) { _ in takeRemoveRequest() }
         .sheet(isPresented: $store.showWelcome) { WelcomeSheet(store: store) }
         .sheet(isPresented: $store.showAdd) {
-            AddSheet(existing: store.profiles.map(\.name), routesLinks: store.routeLinks,
+            AddSheet(existing: store.profiles, routesLinks: store.routeLinks,
                      initialColor: freeColor,
                      providers: Providers.all.filter { $0.id == Providers.claude.id || $0.isInstalled }) {
                 store.add($0, color: $1, provider: $2)
             }
         }
         .confirmationDialog(
-            "Remove “\(removing?.name ?? "")”?",
+            "Remove “\(removing.map(store.label) ?? "")”?",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             presenting: removing
         ) { p in
@@ -89,7 +89,7 @@ struct LanesWindow: View {
             Text("“Launcher Only” removes the Spotlight app but keeps chats, login and settings on disk. The lane stays here and can be fully removed later.")
         }
         .alert(
-            "Delete all data for “\(confirmWipe?.name ?? "")”?",
+            "Delete all data for “\(confirmWipe.map(store.label) ?? "")”?",
             isPresented: Binding(get: { confirmWipe != nil }, set: { if !$0 { confirmWipe = nil } }),
             presenting: confirmWipe
         ) { p in
@@ -181,7 +181,7 @@ struct LanesWindow: View {
                 ) {
                     LaneDetail(
                         profile: p,
-                        history: store.history[p.name] ?? [],
+                        history: store.history[p.id] ?? [],
                         models: store.usage[p.id]?.models ?? [],
                         limits: store.usage[p.id]?.limits ?? [],
                         alertAt: store.alertWarn,
@@ -256,7 +256,7 @@ struct LaneRow<Detail: View>: View {
                     .font(.system(size: 22, weight: .heavy, design: .rounded).monospacedDigit())
                     .foregroundStyle(tint.opacity(running ? 1 : 0.55))
                     .frame(width: 34, alignment: .leading)
-                TintedClaudeIcon(color: profile.color, size: 42, provider: profile.provider)
+                AppBadge(profile: profile, size: 42)
                 identity
                     .frame(width: 168, alignment: .leading)
                 UsagePair(usage: usage, tint: tint, provider: profile.provider, signIn: launch, retry: retry)
@@ -416,7 +416,7 @@ struct LaneDetail: View {
                             .help("Reveal in Finder")
                     }
                 }
-                fact(profile.provider.name) {
+                fact(profile.provider.name, badge: true) {
                     Text(version.map { "Version \($0)" }
                          ?? (profile.isDefault ? "Not installed" : "Set up on first launch"))
                 }
@@ -490,9 +490,12 @@ struct LaneDetail: View {
         }
     }
 
-    private func fact<V: View>(_ title: String, @ViewBuilder value: () -> V) -> some View {
+    private func fact<V: View>(_ title: String, badge: Bool = false, @ViewBuilder value: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            SectionLabel(title)
+            HStack(spacing: 5) {
+                if badge { AppBadge(profile: profile, size: 14) }
+                SectionLabel(title)
+            }
             value().font(.callout)
         }
     }
@@ -666,7 +669,7 @@ struct NewLaneRow: View {
                 .frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("New profile").font(.system(size: 15, weight: .semibold))
-                    Text("Another Claude with its own login, chats and Dock color")
+                    Text("Another account in its own lane: its own login, chats and color")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -688,7 +691,7 @@ struct NewLaneRow: View {
 // MARK: - New profile sheet
 
 struct AddSheet: View {
-    let existing: [String]
+    let existing: [Profile]
     let routesLinks: Bool
     // The apps a profile can run here: Claude, and ChatGPT when it's
     // installed. The choice only shows with more than one.
@@ -700,7 +703,7 @@ struct AddSheet: View {
     @State private var providerID = Providers.defaultID
     @FocusState private var nameFocused: Bool
 
-    init(existing: [String], routesLinks: Bool, initialColor: String, initialName: String = "",
+    init(existing: [Profile], routesLinks: Bool, initialColor: String, initialName: String = "",
          providers: [any Provider] = [Providers.claude], create: @escaping (String, String, String) -> Void) {
         self.existing = existing
         self.routesLinks = routesLinks
@@ -716,10 +719,17 @@ struct AddSheet: View {
 
     private var problem: String? {
         guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return Self.problem(display, provider: provider, existing: existing)
+    }
+
+    // What's wrong with a new profile's name, if anything (Welcome asks too).
+    // A name is unique within one app: another app's "Work" is no problem.
+    static func problem(_ display: String, provider: any Provider, existing: [Profile]) -> String? {
         if display.isEmpty { return "Use at least one letter or digit." }
         if display == "Default" { return "“Default” is your main Claude. Pick another name." }
-        if existing.contains(where: { $0.caseInsensitiveCompare(display) == .orderedSame }) {
-            return "You already have a profile called “\(display)”."
+        if existing.contains(where: { !$0.isDefault && $0.providerID == provider.id
+                                      && $0.name.caseInsensitiveCompare(display) == .orderedSame }) {
+            return "You already have a \(provider.name) lane called “\(display)”."
         }
         return nil
     }
@@ -854,7 +864,7 @@ struct ColorSwatches: View {
                         .padding(-3))
                 }
                 .buttonStyle(.plain)
-                .help(c.name.capitalized)
+                .help(c.label)
             }
         }
         .padding(3)

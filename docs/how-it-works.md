@@ -1,9 +1,10 @@
 # How Lanes works
 
-Claude Desktop supports one signed-in account. Lanes gets around that
-without patching anything. This page explains how, from the single flag it
-all rests on to the small fixes that make the result feel like a native Mac
-app.
+Claude Desktop and the ChatGPT app each support one signed-in account.
+Lanes gets around that without patching anything. This page explains how,
+from the single flag it all rests on to the small fixes that make the result
+feel like a native Mac app. Most of it is the same for both apps; what's
+different about ChatGPT has [its own section](#chatgpt).
 
 [← Back to the README](../README.md)
 
@@ -25,8 +26,12 @@ connectors. That folder is a profile. The rest of Lanes is about making
 │   ├── Work/                 ← Claude's data for the Work profile
 │   │   ├── .lanes-color      ← "blue"
 │   │   └── claude-config/    ← its own Claude Code config
+│   ├── Work (ChatGPT)/       ← a ChatGPT profile also called Work
+│   │   ├── .lanes-provider   ← "chatgpt"
+│   │   ├── .lanes-name       ← "Work"
+│   │   └── codex-home/       ← its own Codex home (CODEX_HOME)
 │   └── Personal/
-├── apps/                     ← per-profile clones of Claude.app
+├── apps/                     ← per-profile clones of Claude.app and ChatGPT.app
 ├── usage.json · usage.tsv    ← the latest usage, for the widget and CLI
 └── usage-history.json        ← 30 days of readings, for the chart
 ```
@@ -34,6 +39,27 @@ connectors. That folder is a profile. The rest of Lanes is about making
 There's no registry, database or state file. The window, the menu bar, the
 widget and the CLI all discover profiles by listing `profiles/` when they
 need to. The color lives inside the profile folder, so it travels with it.
+
+### Names, and the same name on two apps
+
+A profile's folder is its identity, and it never moves: its data, its
+Claude Code config (whose Keychain item is named after the config folder's
+path) and its usage history all hang off it. Its name is the folder's
+name, unless a `.lanes-name` file in it says otherwise.
+
+A name is unique within one app, not across them, so "Work" can be a
+Claude profile and a ChatGPT one. The first gets the folder `Work`; the
+second gets `Work (ChatGPT)`, with `.lanes-name` saying "Work". Renaming
+(`lanes rename`) only rewrites `.lanes-name` and renames the profile's
+clone and launcher, which go by name ("Claude Work", "ChatGPT Work"), so
+nothing else moves. Profiles from before 1.0 have no `.lanes-name` and
+need no change.
+
+Wherever its app isn't shown, a shared name comes with it: a
+notification says "Work · ChatGPT is at 90%", and only when there are
+two Works. On the command line, a name on two apps is never guessed:
+`lanes launch work` lists `claude:work` and `chatgpt:work` to pick from.
+`lanes claude` and `lanes codex` already say which app they mean.
 
 ### Clones, not copies
 
@@ -53,11 +79,41 @@ Changing a signed app's icon file breaks its code signature. Keychain then
 stops handing over "Claude Safe Storage", and the profile is logged out.
 
 Lanes doesn't edit the bundle. It sets a **Finder custom icon**
-(`NSWorkspace.setIcon`), a hue-shifted copy of Claude's icon made with
-Core Image's `CIHueAdjust`. A Finder icon is metadata outside the code seal,
+(`NSWorkspace.setIcon`): the app's icon with its plate repainted in the
+lane's color and its glyph left as it is. Every app's icon is a plate in
+one color with a glyph in another (Claude's a coral plate with a white
+glyph, ChatGPT's a white plate with a dark one), so one recolor serves
+them all: each pixel is placed on the line between the icon's plate color
+and its glyph color, and redrawn at the same point between the lane color
+and the glyph color. The plate comes out the lane color exactly, and edges
+and shading stay clean. A Finder icon is metadata outside the code seal,
 so `codesign --verify` still passes and logins survive. The Dock honors it
-too. The window draws its lane icons with the same filter, so what you see
-in Lanes is exactly what you'll find in the Dock.
+too. The window draws its lane icons with the same code, so what you see in
+Lanes is exactly what you'll find in the Dock.
+
+**A clone is never changed after it's launched.** macOS App Management
+(System Settings → Privacy & Security → App Management) stops an app from
+modifying another developer's app once that app has run, and a Finder icon
+counts: setting one on a launched clone is refused, and so is clearing its
+Finder flag. A refused attempt can leave the bundle marked as having a
+custom icon with no icon file, which Finder and the Dock draw as a blue
+folder. Lanes is ad-hoc signed, so a permission granted to it wouldn't
+survive its next update, and Lanes doesn't ask for one. A copy that has
+never run can still be changed, and a launched bundle can still be moved
+or deleted. So when a clone's icon has to change, Lanes makes a fresh APFS
+copy beside it (from the installed app, or from the clone itself if it
+updated past it), icons the copy, checks that the icon took, and swaps it
+in. A copy whose icon didn't take is left without the custom-icon mark, so
+it shows the app's own icon, never a folder. None of this happens while
+the clone is running: a new color waits for its next launch. Launchers are
+Lanes' own applets and are rebuilt from scratch, so they don't have this
+problem.
+
+Beside each clone, a small stamp records how its icon was drawn. When that
+changes (a new color, or a new way of drawing icons, as in 1.0), or the
+icon is missing, the clone gets a fresh, re-iconed copy on its next launch.
+Launchers are redrawn when a new version of Lanes first opens. The Default
+profile is your own install, and Lanes never touches its icon.
 
 ### Launching
 
@@ -112,6 +168,9 @@ On launch, `lanes` only ever moves a clone **forward**:
 - **Same version as the original again** (your main Claude caught up):
   clone it again once. This restores APFS block sharing and the profile
   color, which an update wipes.
+- **A new icon** (a new color, or a lost one): a fresh copy, from the
+  original when it's the same version and from the clone itself when it's
+  newer, as described [above](#color-without-breaking-the-signature).
 
 ### Links find their way home
 
@@ -181,10 +240,11 @@ or the weekly one within a day with at least 6 hours to spare.
 ### Spotlight launchers
 
 The "Claude Work" you find in Spotlight is a tiny `osacompile` applet in
-`~/Applications` that runs `lanes launch Work`. Each one gets:
+`~/Applications` that runs `lanes launch claude:Work`. Each one gets:
 
-- a unique `CFBundleIdentifier`, or LaunchServices treats every applet as
-  the same app;
+- a unique `CFBundleIdentifier`, made from the profile's folder
+  (`…profile.work`, `…profile.work-chatgpt`), or LaunchServices treats
+  every applet as the same app;
 - a tinted icon, with the applet's bundled `Assets.car` removed, because it
   would otherwise override the icon of the running app;
 - a fresh ad-hoc signature after these edits.
@@ -212,9 +272,63 @@ and curl doesn't. So:
 
 The check sends nothing but the request for that one URL.
 
+### ChatGPT
+
+The ChatGPT app is an Electron app too, so a ChatGPT profile is the same
+idea: a folder, a copy-on-write clone of ChatGPT.app, a launcher and a
+color. A `.lanes-provider` file in the folder says `chatgpt`; without one, a
+profile is Claude's. The differences:
+
+**Three ways to keep it apart.** ChatGPT's own code takes its data folder
+from `CODEX_ELECTRON_USER_DATA_PATH`. Lanes sets that *and* passes
+`--user-data-dir`, as OpenAI's own demo launcher does, so a profile stays
+separate whichever one a later version honors. The flag is also what `ps`
+shows, so it's how Lanes tells running profiles apart. The third is
+`CODEX_HOME=<profile>/codex-home`: the Codex home that holds the sign-in
+(`auth.json`), sessions and `config.toml`, which would otherwise be the
+shared `~/.codex`.
+
+**Updates follow your ChatGPT, forward only.** ChatGPT updates itself with
+Sparkle, and a Sparkle relaunch would bring a clone back without its flags,
+on the default account. So clones start with `CODEX_SPARKLE_ENABLED=false`
+and never update themselves. When your installed ChatGPT updates, each
+profile's clone is cloned again on its next launch. The same rules as
+[above](#updates-only-move-forward) apply: a clone only ever moves forward.
+
+**Its icon, in the lane's color.** ChatGPT's white plate takes the lane's
+color and its dark glyph stays dark, [the same way](#color-without-breaking-the-signature)
+as Claude's, set as a Finder custom icon so the signature stays intact.
+
+**Reading usage.** The numbers are the ones ChatGPT shows for Codex. Lanes
+reads the access token from the profile's `codex-home/auth.json` and calls
+`chatgpt.com/backend-api/wham/usage` with it. Plus reports a 5-hour and a
+weekly window, Free one 30-day window. The token is only read: Lanes never
+refreshes it, because two programs renewing the same rotating token would
+sign the profile out. The app renews it while it runs, so a profile that
+hasn't been opened for a while shows *Sign-in expired* until you open it.
+The token is never stored, and never sent anywhere but chatgpt.com. No
+Keychain access is involved.
+
+When chatgpt.com can't be reached, Lanes falls back to the last limits the
+app wrote into its own session logs (`codex-home/sessions/…/*.jsonl`), with
+their reset times, marked *As of …* like any older reading.
+
+**Links.** ChatGPT's sign-in returns to the instance that started it through
+a local callback, so it needs no help. Its `codex://` links do: connecting
+an app finishes with `codex://connector/oauth_callback`, and "open in app"
+links use the same scheme. With ChatGPT installed, Lanes claims `codex://`
+next to `claude://` and routes each link to a ChatGPT profile, exactly as
+described [above](#links-find-their-way-home).
+
+**In the terminal.** `lanes codex <name>` runs the Codex CLI with the
+profile's `CODEX_HOME`, so it shares the app's sign-in and sessions. Without
+a `codex` on the PATH, it uses the one inside ChatGPT.app.
+
 ### What's never touched
 
 Your main Claude keeps using `~/Library/Application Support/Claude`. Lanes
 reads that folder only to show the default profile's usage, and never
-writes to it. Profiles start empty and never copy credentials: each one
+writes to it. Your main ChatGPT keeps `~/Library/Application Support/Codex`
+and `~/.codex`, which Lanes doesn't read or write (`lanes codex default`
+runs your plain Codex there, as `codex` would). Profiles start empty and never copy credentials: each one
 signs in on its own.

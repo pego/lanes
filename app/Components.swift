@@ -4,63 +4,85 @@
 
 import SwiftUI
 import AppKit
-import CoreImage
 
-// The app's own icon in the profile's color, made the way the helper makes
-// the Dock tiles and launchers, so the window shows exactly the icon you'll
-// find in the Dock: Claude's hue-shifted (CIHueAdjust), ChatGPT's monochrome
-// one on a plate of the color (see IconStyle).
+// The app's own icon in the lane's color, made the way the helper makes the
+// Dock tiles and launchers, so the window shows exactly the icon you'll find
+// in the Dock: its plate in the lane color, its glyph as it is (see
+// recolorPlate). `original` shows the app's icon untouched, as the Default
+// lane (the app's own install, which Lanes never re-icons) has it.
 struct TintedClaudeIcon: View {
     let color: ProfileColor
     var size: CGFloat = 40
     var provider: any Provider = Providers.claude
+    var original = false
 
     var body: some View {
-        Image(nsImage: tintedIcon(provider.icon, color: color, style: provider.iconStyle))
+        Image(nsImage: original ? provider.icon : tintedIcon(provider.icon, color: color, style: provider.iconStyle))
             .resizable()
             .interpolation(.high)
             .frame(width: size, height: size)
     }
 }
 
-private var tintCache: [ObjectIdentifier: [String: NSImage]] = [:]
+// A lane's app, small, beside its name: the icon it wears in the Dock.
+struct AppBadge: View {
+    let profile: Profile
+    var size: CGFloat = 22
+
+    var body: some View {
+        TintedClaudeIcon(color: profile.color, size: size, provider: profile.provider,
+                         original: profile.isDefault)
+            .accessibilityLabel(profile.provider.name)
+    }
+}
+
+private var tintCache: [String: NSImage] = [:]
 
 func tintedIcon(_ icon: NSImage, color: ProfileColor, style: IconStyle) -> NSImage {
-    let key = "\(style)-\(color.hue)-\(color.r)-\(color.g)-\(color.b)"
-    if let hit = tintCache[ObjectIdentifier(icon)]?[key] { return hit }
+    let key = "\(ObjectIdentifier(icon).hashValue)-\(style.plate)-\(color.name)"
+    if let hit = tintCache[key] { return hit }
     let px = 256
-    // Claude's own orange is hue 0: its icon as it is.
-    if style == .hueShift && color.hue == 0 { return icon }
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
-                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                     colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0)
-    else { return icon }
+    guard let cg = recolorPlate(icon, px: px, lane: color.rgb, style: style) else { return icon }
+    let img = NSImage(cgImage: cg, size: NSSize(width: px, height: px))
+    tintCache[key] = img
+    return img
+}
+
+// Repaints an icon's plate in the lane color and keeps its glyph. Every pixel
+// sits somewhere on the line from the icon's plate color to its glyph color
+// (t: 0 on the plate, 1 on the glyph, in between on anti-aliased edges and
+// the plate's light and shade), and is redrawn at the same t between the lane
+// color and the glyph color. So the plate is the lane color exactly, edges
+// stay clean, and the glyph keeps its own color, whichever is light. Same
+// code as the helper's in bin/lanes (recolor), which makes the Dock icons.
+func recolorPlate(_ icon: NSImage, px: Int, lane: [Double], style: IconStyle) -> CGImage? {
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: px * 4,
+                              space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+          let data = ctx.data
+    else { return nil }
     NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
     icon.draw(in: CGRect(x: 0, y: 0, width: px, height: px))
     NSGraphicsContext.restoreGraphicsState()
-    guard let ci = CIImage(bitmapImageRep: rep) else { return icon }
-    let f: CIFilter?
-    switch style {
-    case .hueShift:
-        f = CIFilter(name: "CIHueAdjust")
-        f?.setValue(color.hue * .pi / 180, forKey: kCIInputAngleKey)
-    case .tintedPlate:
-        // Multiplies the white plate into the color; the dark glyph stays
-        // dark and the transparent corners stay transparent.
-        f = CIFilter(name: "CIColorMatrix")
-        f?.setValue(CIVector(x: color.r, y: 0, z: 0, w: 0), forKey: "inputRVector")
-        f?.setValue(CIVector(x: 0, y: color.g, z: 0, w: 0), forKey: "inputGVector")
-        f?.setValue(CIVector(x: 0, y: 0, z: color.b, w: 0), forKey: "inputBVector")
+    let plate = style.plate, glyph = style.glyph
+    let d = (0..<3).map { glyph[$0] - plate[$0] }
+    let dd = d.reduce(0) { $0 + $1 * $1 }
+    guard dd > 0 else { return ctx.makeImage() }
+    let buf = data.bindMemory(to: UInt8.self, capacity: px * px * 4)
+    for i in stride(from: 0, to: px * px * 4, by: 4) {
+        let a = Double(buf[i + 3])
+        if a == 0 { continue }
+        var t = 0.0
+        for c in 0..<3 { t += (Double(buf[i + c]) / a - plate[c]) * d[c] }
+        // A little below 0: the plate's shade, darker than its median.
+        t = min(max(t / dd, -0.5), 1)
+        for c in 0..<3 {
+            let v = lane[c] * (1 - t) + glyph[c] * t
+            buf[i + c] = UInt8((min(max(v, 0), 1) * a).rounded())
+        }
     }
-    guard let f else { return icon }
-    f.setValue(ci, forKey: kCIInputImageKey)
-    guard let out = f.outputImage,
-          let cg = CIContext().createCGImage(out, from: CGRect(x: 0, y: 0, width: px, height: px))
-    else { return icon }
-    let img = NSImage(cgImage: cg, size: NSSize(width: px, height: px))
-    tintCache[ObjectIdentifier(icon), default: [:]][key] = img
-    return img
+    return ctx.makeImage()
 }
 
 // "Updated 2 min ago", kept current. Written out rather than a relative date
@@ -137,6 +159,14 @@ struct MeterCell: View {
                     .tracking(0.6)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
+                // Near the limit, a mark as well as the color: an Amber or
+                // Coral lane's own fill is close to the warning orange.
+                if let v = value, v >= 75 {
+                    Image(systemName: v >= 90 ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: compact ? 9 : 10, weight: .semibold))
+                        .foregroundStyle(usageColor(v, tint: tint))
+                        .accessibilityLabel(v >= 90 ? "Nearly used up" : "Getting close")
+                }
                 Text(value.map { "\(Int($0.rounded()))%" } ?? "—")
                     .font(.system(size: compact ? 12 : 13, weight: .semibold).monospacedDigit())
                     .foregroundStyle(value.map { $0 >= 75 } == true ? usageColor(value, tint: tint) : Color.primary)
@@ -145,7 +175,8 @@ struct MeterCell: View {
                       pace: elapsedFraction(reset: reset, window: window),
                       projected: forecast?.atReset,
                       height: compact ? 5 : 6)
-            Text(resetText(reset) ?? " ")
+            // No reset yet: the window (Claude's 5 hours) only starts with use.
+            Text(resetText(reset) ?? (reset == nil && value != nil ? "starts when used" : " "))
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)

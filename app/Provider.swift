@@ -15,9 +15,15 @@ import AppKit
 // installed app (Squirrel swaps the bundle in place; Sparkle relaunches it).
 enum UpdaterKind { case squirrel, sparkle }
 
-// How a profile's color goes on the app's icon: a hue rotation of a colored
-// icon (Claude's), or a tinted plate behind a monochrome one.
-enum IconStyle { case hueShift, tintedPlate }
+// What an app's icon is made of, so the lane color can go on it: a plate in
+// one color with a glyph in another, both as sRGB 0…1, as measured on the
+// app's current icon (the median of each). The plate takes the lane color
+// exactly; the glyph keeps its own (see recolorPlate). Mirrors icon_plate and
+// icon_glyph in bin/lanes. Another app needs nothing more than these two.
+struct IconStyle: Equatable, Hashable {
+    var plate: [Double]
+    var glyph: [Double]
+}
 
 protocol Provider {
     // The `.lanes-provider` value: "claude", "chatgpt".
@@ -129,7 +135,7 @@ struct UnknownProvider: Provider {
     let configSubdir = ""
     let linkScheme: String? = nil
     let updater = UpdaterKind.sparkle
-    let iconStyle = IconStyle.tintedPlate
+    let iconStyle = Providers.chatgpt.iconStyle
     let defaultDataDir = "/nonexistent"
     var usageService: String { id }
     let keychainItem: String? = nil

@@ -8,26 +8,34 @@ const lerp = (a, b, t) => a + (b - a) * clamp(t);
 const range = (v, a, b) => clamp((v - a) / (b - a));
 const smooth = (t) => t * t * (3 - 2 * t);
 
-// The app's profile swatches (Shared.swift, dark appearance).
+// Lanes' lane palette (ProfileColor in app/Shared.swift), by stored name.
 const COLORS = {
-  orange: "#D97857", red: "#DB5752", yellow: "#CCA140", green: "#5CB06B",
-  teal: "#45A69E", blue: "#548FD4", purple: "#9E78D4", pink: "#D46B9E",
+  orange: "#F47369", yellow: "#F2A93B", lime: "#A3CF55", green: "#3DBE7A", teal: "#2BB3B1",
+  blue: "#4FA8F0", purple: "#8E7CF0", pink: "#E2669E", red: "#C8364A",
 };
+const LABELS = {
+  orange: "Coral", yellow: "Amber", lime: "Lime", green: "Green", teal: "Teal",
+  blue: "Azure", purple: "Violet", pink: "Pink", red: "Red",
+};
+const APPS = { claude: "Claude", chatgpt: "ChatGPT" };
 
 // Minutes are counted from 09:00 on the simulated day. Each 5-hour window
 // starts at `start` and resets at start + 300.
 const PROFILES = [
-  { num: "01", name: "Default", color: "orange", running: false, note: "main install", start: 5,
+  { num: "01", name: "Default", app: "claude", color: "orange", running: false, note: "main install", start: 5,
     h5: () => 52, wk: () => 71, wkPace: 0.58, wkReset: "Sat 12:54" },
-  { num: "02", name: "Work", color: "blue", running: true, start: 0,
+  { num: "02", name: "Work", app: "claude", color: "blue", running: true, start: 0,
     h5: (c) => (c >= 300 ? 0 : 9 + 79 * smooth(range(c, 20, 225)) + Math.max(0, c - 225) * 0.02),
     wk: (c) => (c >= 300 ? 63 : 55 + 8 * range(c, 20, 240)), wkPace: 0.6, wkReset: "Fri 16:54" },
-  { num: "03", name: "Studio", color: "green", running: true, start: 10,
+  { num: "03", name: "Studio", app: "claude", color: "green", running: true, start: 10,
     h5: (c) => 31 + 7 * range(c, 20, 240), wk: () => 12, wkPace: 0.14, wkReset: "Tue 09:54" },
-  { num: "04", name: "Personal", color: "purple", running: false, signedOut: true },
+  { num: "04", name: "Research", app: "chatgpt", color: "blue", running: true, start: 40,
+    h5: (c) => 12 + 10 * range(c, 20, 240), wk: () => 33, wkPace: 0.4, wkReset: "Thu 11:20" },
+  { num: "05", name: "Personal", app: "chatgpt", color: "purple", running: false, signedOut: true },
 ];
 
-const spark = '<svg aria-hidden="true"><use href="#spark"/></svg>';
+// A lane's badge: the app's glyph on a plate in the lane's color (style.css).
+const badge = (app) => `<span class="ico" data-app="${app}"></span>`;
 const meter = (cls, label) => `
   <div class="m ${cls}">
     <div class="mh"><span>${label}</span><b>0%</b></div>
@@ -45,7 +53,7 @@ for (const p of PROFILES) {
   row.style.cssText = `--c:${c};--ci:${c}`;
   row.innerHTML = `
     <span class="num">${p.num}</span>
-    <span class="ico">${spark}</span>
+    ${badge(p.app)}
     <div class="who"><b>${p.name}</b><span class="badge">Most room</span>
       <small><i></i>${p.running ? "Running" : "Stopped"}${p.note ? `<span class="note"> · ${p.note}</span>` : ""}</small></div>
     ${p.signedOut
@@ -56,10 +64,18 @@ for (const p of PROFILES) {
   p.row = row;
 
   if (!p.signedOut) {
+    // The panel groups lanes by app, under the app's name.
+    if (!pnList.querySelector(`[data-group="${p.app}"]`)) {
+      const h = document.createElement("div");
+      h.className = "pn-group";
+      h.dataset.group = p.app;
+      h.innerHTML = `${badge(p.app)}${APPS[p.app]}`;
+      pnList.append(h);
+    }
     const pr = document.createElement("div");
     pr.className = "pn-row";
-    pr.style.cssText = `--c:${c}`;
-    pr.innerHTML = `<i></i><b>${p.name}</b>${meter("m5", "5 hours")}${meter("mw", "Week")}`;
+    pr.style.cssText = `--c:${c};--ci:${c}`;
+    pr.innerHTML = `<i></i><b>${badge(p.app)}${p.name}</b>${meter("m5", "5 hours")}${meter("mw", "Week")}`;
     pnList.append(pr);
     p.pn = pr;
   }
@@ -130,6 +146,7 @@ function render() {
 
   // Usage
   let best = null;
+  let bestGpt = null;
   let busiest = 0;
   for (const pr of PROFILES) {
     if (pr.signedOut) continue;
@@ -144,23 +161,28 @@ function render() {
     setMeter(pr.pn.querySelector(".m5"), h5, pace, "");
     setMeter(pr.pn.querySelector(".mw"), wk, pr.wkPace, "");
     pr.cur = h5;
-    if (!best || h5 < best.cur) best = pr;
+    if (pr.app === "claude" && (!best || h5 < best.cur)) best = pr;
+    if (pr.app === "chatgpt" && (!bestGpt || h5 < bestGpt.cur)) bestGpt = pr;
     busiest = Math.max(busiest, h5);
   }
-  for (const pr of PROFILES) pr.row.classList.toggle("most", pr === best && fillIn > 0.9);
+  for (const pr of PROFILES) pr.row.classList.toggle("most", (pr === best || pr === bestGpt) && fillIn > 0.9);
 
   // Header, footer, menu bar
   const left = Math.round(100 - best.cur);
   const key = `${best.name}|${left}|${Math.round(c)}`;
   if (key !== lastKey) {
     lastKey = key;
-    $("#whSub").textContent = `4 profiles · 2 running · most room in ${best.name} (${left}% left)`;
+    $("#whSub").textContent = `5 profiles · 3 running · most room in ${best.name} (${left}% left)`;
     $("#mbClock").textContent = fmtClock(c);
     $("#winFoot").textContent = `${fmtClock(c).slice(4)} · usage updated just now`;
     $("#pnName").textContent = best.name;
     $("#pnLeft").textContent = `${left}% of 5h left`;
     $("#pnBest").style.setProperty("--c", COLORS[best.color]);
     $("#pnBest").style.setProperty("--ci", COLORS[best.color]);
+    $("#pnNameGpt").textContent = bestGpt.name;
+    $("#pnLeftGpt").textContent = `${Math.round(100 - bestGpt.cur)}% of 5h left`;
+    $("#pnBestGpt").style.setProperty("--c", COLORS[bestGpt.color]);
+    $("#pnBestGpt").style.setProperty("--ci", COLORS[bestGpt.color]);
   }
   const gauges = PROFILES.filter((x) => !x.signedOut);
   gauges.forEach((x, i) => mbLanes.style.setProperty(`--g${i + 1}`, (x.cur / 100).toFixed(3)));
@@ -200,15 +222,20 @@ const preview = $(".preview");
 const nameIn = $("#nlName");
 const dockNew = $("#dockNew");
 const bigIco = $("#nlIco");
+const appPick = $("#appPick");
 let color = "pink";
+let app = "claude";
 
 const titleCase = (s) => s.trim().replace(/\s+/g, " ").replace(/\b\p{L}/gu, (m) => m.toUpperCase());
 function paint(bounce) {
   const hex = COLORS[color];
   preview.style.setProperty("--ci", hex);
   nameIn.style.setProperty("--sel", hex);
-  for (const el of [bigIco, dockNew, $("#nlIcoSmall")]) el.style.setProperty("--ci", hex);
-  const title = `Claude ${titleCase(nameIn.value) || "Client Acme"}`;
+  for (const el of [bigIco, dockNew, $("#nlIcoSmall")]) {
+    el.style.setProperty("--ci", hex);
+    el.dataset.app = app;
+  }
+  const title = `${APPS[app]} ${titleCase(nameIn.value) || "Client Acme"}`;
   $("#nlTitle").textContent = title;
   $("#spotQ").textContent = title;
   if (bounce) {
@@ -219,14 +246,16 @@ function paint(bounce) {
     }
   }
   for (const b of swatches.children) b.setAttribute("aria-checked", b.dataset.color === color);
+  for (const b of appPick.children) b.setAttribute("aria-checked", b.dataset.app === app);
 }
+for (const b of appPick.children) b.addEventListener("click", () => { app = b.dataset.app; paint(true); });
 for (const name of Object.keys(COLORS)) {
   const b = document.createElement("button");
   b.type = "button";
   b.className = "sw";
   b.dataset.color = name;
   b.setAttribute("role", "radio");
-  b.setAttribute("aria-label", name);
+  b.setAttribute("aria-label", LABELS[name]);
   b.style.setProperty("--ci", COLORS[name]);
   b.addEventListener("click", () => { color = name; paint(true); });
   swatches.append(b);
@@ -234,14 +263,15 @@ for (const name of Object.keys(COLORS)) {
 nameIn.addEventListener("input", () => paint(false));
 paint(false);
 
-// ---------- lanes claude, in a terminal ----------
+// ---------- lanes claude and lanes codex, in a terminal ----------
 // What `lanes claude <lane>` prints, and the status line `lanes usage
-// --statusline` draws for that lane. Same numbers as the widget tile.
+// --statusline` draws for that lane (same numbers as the widget tile); and
+// `lanes codex` for a ChatGPT lane, which has no Lanes status line.
 const TERM_LANES = [
   { arg: "work", name: "Work", color: "blue", h5: 86, reset: "38m", wk: 63, out: "09:30" },
   { arg: "studio", name: "Studio", color: "green", h5: 7, reset: "4h 40m", wk: 12 },
-  { arg: "default", name: "Default", color: "orange", h5: 23, reset: "3h 11m", wk: 71 },
   { arg: "--best", best: "studio" },
+  { arg: "research", name: "Research", color: "blue", app: "chatgpt" },
 ];
 const lanePick = $("#lanePick");
 const shell = $("#shell");
@@ -250,12 +280,19 @@ const pctSpan = (v) => (termLevel(v) ? `<span class="${termLevel(v)}">${v}%</spa
 function pickLane(arg) {
   const pick = TERM_LANES.find((l) => l.arg === arg);
   const l = pick.best ? TERM_LANES.find((x) => x.arg === pick.best) : pick;
+  const codex = l.app === "chatgpt";
+  const tool = codex ? "Codex" : "Claude Code";
   shell.style.setProperty("--ci", COLORS[l.color]);
-  shell.setAttribute("aria-label", `A terminal running Claude Code on the ${l.name} lane`);
+  shell.setAttribute("aria-label", `A terminal running ${tool} on the ${l.name} lane`);
+  $("#tCmd").textContent = codex ? "codex" : "claude";
   $("#tArg").textContent = pick.arg;
-  $("#tInfo").textContent = `ℹ Claude Code on ${l.name}${l.name === "Default" ? " (~/.claude)" : ""}`;
-  $("#tStatus").innerHTML = `<b>${l.name}</b> · 5h ${pctSpan(l.h5)} <span class="d">resets in ${l.reset}</span>` +
-    ` · week ${pctSpan(l.wk)}` + (l.out ? ` · <span class="warn">out ~${l.out}</span>` : "");
+  $("#tInfo").textContent = `ℹ ${tool} on ${l.name}`;
+  $("#tAsk").textContent = codex ? "write the release notes for v1.0" : "add a --json flag to the export command";
+  $("#tStatus").hidden = codex;
+  if (!codex) {
+    $("#tStatus").innerHTML = `<b>${l.name}</b> · 5h ${pctSpan(l.h5)} <span class="d">resets in ${l.reset}</span>` +
+      ` · week ${pctSpan(l.wk)}` + (l.out ? ` · <span class="warn">out ~${l.out}</span>` : "");
+  }
   for (const b of lanePick.children) b.setAttribute("aria-checked", b.dataset.arg === arg);
 }
 for (const l of TERM_LANES) {
@@ -266,7 +303,7 @@ for (const l of TERM_LANES) {
   b.setAttribute("role", "radio");
   const c = COLORS[(l.best ? TERM_LANES.find((x) => x.arg === l.best) : l).color];
   b.style.setProperty("--ci", l.best ? "var(--coral)" : c);
-  b.innerHTML = `<i></i>${l.arg}`;
+  b.innerHTML = `<i></i>${l.app === "chatgpt" ? "codex " : ""}${l.arg}`;
   b.addEventListener("click", () => pickLane(l.arg));
   lanePick.append(b);
 }

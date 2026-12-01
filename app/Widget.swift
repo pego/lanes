@@ -4,6 +4,7 @@
 // reads cookies itself. The app asks WidgetKit to reload after every write;
 // the timeline below is only the fallback.
 
+import AppKit
 import WidgetKit
 import SwiftUI
 
@@ -32,16 +33,6 @@ extension UsageSnapshot {
         .init(name: "Personal", color: "green", running: false, fiveHour: 12, sevenDay: 48,
               fiveHourReset: Date().addingTimeInterval(9000), sevenDayReset: Date().addingTimeInterval(5 * 86400)),
     ])
-}
-
-// lanes://launch?profile=<name> launches or focuses that profile;
-// lanes://open pops the menu bar panel. Handled by the app.
-func launchURL(_ name: String) -> URL {
-    var c = URLComponents()
-    c.scheme = "lanes"
-    c.host = "launch"
-    c.queryItems = [URLQueryItem(name: "profile", value: name)]
-    return c.url!
 }
 
 struct UsageWidgetView: View {
@@ -85,7 +76,7 @@ struct UsageWidgetView: View {
                 if family == .systemSmall {
                     SmallRow(p: p)
                 } else {
-                    Link(destination: launchURL(p.name)) { WideRow(p: p, showResets: family != .systemMedium || rows.count <= 2) }
+                    Link(destination: p.launchURL) { WideRow(p: p, showResets: family != .systemMedium || rows.count <= 2) }
                 }
             }
             Spacer(minLength: 0)
@@ -124,6 +115,21 @@ private func statusText(_ p: UsageSnapshot.Entry) -> String? {
     return e == "not signed in" || e == "session expired" ? "Not signed in" : "Unavailable"
 }
 
+// The lane's app badge, as the app wrote it into Lanes' folder (see
+// ProfileStore.writeBadges); nothing until it has.
+private struct Badge: View {
+    let p: UsageSnapshot.Entry
+    let size: CGFloat
+
+    var body: some View {
+        let name = UsageSnapshot.badgeName(provider: p.provider ?? "claude", color: p.color,
+                                           isDefault: p.provider == nil && p.name == "Default")
+        if let img = NSImage(contentsOfFile: UsageSnapshot.directory + "/badges/" + name) {
+            Image(nsImage: img).resizable().interpolation(.high).frame(width: size, height: size)
+        }
+    }
+}
+
 private struct SmallRow: View {
     let p: UsageSnapshot.Entry
 
@@ -133,6 +139,7 @@ private struct SmallRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
                 Capsule().fill(tint.opacity(p.running ? 1 : 0.4)).frame(width: 3, height: 11)
+                Badge(p: p, size: 12)
                 Text(p.name).font(.caption.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 2)
                 Text(statusText(p) ?? percent(first?.used))
@@ -155,9 +162,10 @@ private struct WideRow: View {
         HStack(alignment: .center, spacing: 10) {
             HStack(spacing: 6) {
                 Capsule().fill(tint.opacity(p.running ? 1 : 0.4)).frame(width: 3.5, height: 16)
+                Badge(p: p, size: 15)
                 Text(p.name).font(.caption.weight(.semibold)).lineLimit(1)
             }
-            .frame(width: 80, alignment: .leading)
+            .frame(width: 100, alignment: .leading)
             if let status = statusText(p) {
                 Text(status).font(.caption2).foregroundStyle(.secondary)
                 Spacer(minLength: 0)

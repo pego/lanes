@@ -62,6 +62,72 @@ check "provider: lanes claude refuses a ChatGPT profile" sh -c '! HOME="$1" PATH
 printf 'Gpt\tteal\t0\t1\t\t1\t\t\t\t\t\t\tchatgpt\t18000\t604800\n' >> "$cli_home/Library/Application Support/Lanes/usage.tsv"
 check "provider: --best stays on Claude profiles" cli_says "$work_cfg " claude --best
 check "provider: ChatGPT clones get their own data and no self-update" sh -c 'out=$(zsh -c "source <(sed -n \"/^provider_launch_env()/,/^}/p\" bin/lanes); provider_launch_env chatgpt /p/Gpt; provider_launch_env claude /p/Work"); [ "$out" = "$(printf "CODEX_ELECTRON_USER_DATA_PATH=/p/Gpt\nCODEX_SPARKLE_ENABLED=false")" ]'
+# `lanes codex`: Codex on a ChatGPT profile's own Codex home, like `lanes claude`.
+print -r -- '#!/bin/sh
+echo "${CODEX_HOME-unset} $*"' > "$cli_home/bin/codex"
+chmod +x "$cli_home/bin/codex"
+gpt_home="$profiles_dir/Gpt/codex-home"
+check "codex: runs on the profile's Codex home" cli_says "$gpt_home exec hi" codex gpt -- exec hi
+check "codex: passes args without --" cli_says "$gpt_home --version" codex gpt --version
+check "codex: --best picks the roomiest ChatGPT profile" cli_says "$gpt_home " codex --best
+check "codex: default clears CODEX_HOME" sh -c 'CODEX_HOME=/x HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes codex default 2>/dev/null | grep -qx "unset "' _ "$cli_home"
+check "codex: refuses a Claude profile" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes codex work 2>"$1/err" && grep -q "runs Claude, not ChatGPT" "$1/err"' _ "$cli_home"
+check "codex: unknown profile fails" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes codex ghost' _ "$cli_home"
+check "codex: no profile prints its usage" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes codex 2>"$1/err" && grep -q "Usage: lanes codex <name>" "$1/err"' _ "$cli_home"
+rm "$cli_home/bin/codex"
+# Without one on PATH: ChatGPT.app's own copy, else how to get it.
+bundled=""
+for a in /Applications/ChatGPT.app "$HOME/Applications/ChatGPT.app"; do
+  [[ -x "$a/Contents/Resources/codex-cli/bin/codex" ]] && { bundled="$a/Contents/Resources/codex-cli/bin/codex"; break }
+done
+if [[ -n "$bundled" ]]; then
+  check "codex: falls back to ChatGPT.app's copy" sh -c '[ "$(HOME="$1" PATH=/usr/bin:/bin zsh -c "source <(sed -n \"/^provider_value()/,/^}/p;/^find_codex_cli()/,/^}/p\" bin/lanes); find_codex_cli")" = "$2" ]' _ "$cli_home" "$bundled"
+else
+  check "codex: says how to install it" sh -c '! HOME="$1" PATH=/usr/bin:/bin zsh bin/lanes codex gpt 2>"$1/err" && grep -q "npm install -g @openai/codex" "$1/err"' _ "$cli_home"
+fi
+# The same name on two apps: "Work" on Claude and on ChatGPT. The second
+# one's folder is "Work (ChatGPT)", named in .lanes-name. A command that
+# isn't about one app doesn't guess; lanes claude and lanes codex know.
+gw_dir="$profiles_dir/Work (ChatGPT)"
+mkdir -p "$gw_dir"
+print chatgpt > "$gw_dir/.lanes-provider"
+print Work > "$gw_dir/.lanes-name"
+cp "$cli_home/Library/Application Support/Lanes/usage.tsv" "$cli_home/usage.tsv.saved"
+printf 'Work\tblue\t0\t70\t\t5\t\t\t\t\t\t\tchatgpt\t18000\t604800\n' >> "$cli_home/Library/Application Support/Lanes/usage.tsv"
+print -r -- '#!/bin/sh
+echo "${CODEX_HOME-unset} $*"' > "$cli_home/bin/codex"
+chmod +x "$cli_home/bin/codex"
+lanes_two() { HOME="$cli_home" PATH="$cli_home/bin:/usr/bin:/bin" NO_COLOR=1 LANES_FROM_CHOOSER=1 zsh bin/lanes "$@" }
+check "same name: lanes claude takes Claude's Work" cli_says "$work_cfg -p hi" claude work -- -p hi
+check "same name: lanes codex takes ChatGPT's Work" cli_says "$gw_dir/codex-home hi" codex work -- hi
+check "same name: launch doesn't guess" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes launch work 2>"$1/err" && grep -q "more than one app" "$1/err" && grep -q "lanes launch claude:work" "$1/err" && grep -q "lanes launch chatgpt:work" "$1/err"' _ "$cli_home"
+check "same name: color doesn't guess" sh -c '! HOME="$1" zsh bin/lanes color work teal 2>/dev/null' _ "$cli_home"
+check "same name: chatgpt:work picks one" sh -c 'HOME="$1" zsh bin/lanes color chatgpt:work teal >/dev/null 2>&1 && grep -qx teal "$2/.lanes-color" && [ ! -f "$1/Library/Application Support/Lanes/profiles/Work/.lanes-color" ]' _ "$cli_home" "$gw_dir"
+check "same name: so does --provider" sh -c 'HOME="$1" zsh bin/lanes color work --provider chatgpt pink >/dev/null 2>&1 && grep -qx pink "$2/.lanes-color"' _ "$cli_home" "$gw_dir"
+check "same name: a prefix that contradicts the command fails" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes codex claude:work 2>/dev/null' _ "$cli_home"
+check "same name: list shows each with its app" sh -c 'out=$(HOME="$1" zsh bin/lanes list); printf "%s\n" "$out" | grep -q "^  Work	Claude	" && printf "%s\n" "$out" | grep -q "^  Work	ChatGPT	.*Work (ChatGPT)"' _ "$cli_home"
+check "same name: refs name the app" sh -c '[ "$(HOME="$1" zsh bin/lanes list --refs | LC_ALL=C sort | tr "\n" " ")" = "Gpt chatgpt:Work claude:Work " ]' _ "$cli_home"
+check "same name: usage says which" sh -c 'out=$(HOME="$1" NO_COLOR=1 zsh bin/lanes usage 2>/dev/null); printf "%s\n" "$out" | grep -q "Work · Claude .*20%" && printf "%s\n" "$out" | grep -q "Work · ChatGPT .*70%" && printf "%s\n" "$out" | grep -q "  Gpt "' _ "$cli_home"
+check "same name: Claude Code's status line is Claude's Work" cli_says "Work · 5h 20% · week 30%" usage --statusline work
+print -r -- "{\"Work\":[{\"t\":$(date +%s),\"h\":12.5,\"w\":3}],\"Work (ChatGPT)\":[{\"t\":$(date +%s),\"h\":40,\"w\":2}]}" > "$cli_home/Library/Application Support/Lanes/usage-history.json"
+check "same name: history labels both" sh -c 'out=$(HOME="$1" zsh bin/lanes history); printf "%s\n" "$out" | grep -q "^Work · Claude,.*,12.5,3$" && printf "%s\n" "$out" | grep -q "^Work · ChatGPT,.*,40,2$"' _ "$cli_home"
+check "same name: history of one" sh -c 'out=$(HOME="$1" zsh bin/lanes history chatgpt:work); [ "$(printf "%s\n" "$out" | wc -l | tr -d " ")" = 2 ] && printf "%s\n" "$out" | grep -q "^Work · ChatGPT,"' _ "$cli_home"
+check "same name: history doesn't guess either" sh -c '! HOME="$1" zsh bin/lanes history work 2>/dev/null' _ "$cli_home"
+rm -f "$cli_home/Library/Application Support/Lanes/usage-history.json"
+# Renaming rewrites the name only: the folder (data, sign-ins, history) stays.
+check "rename: out of the shared name" lanes_two rename chatgpt:work office
+check "rename: the folder stays, the name changes" sh -c '[ -d "$1" ] && grep -qx Office "$1/.lanes-name"' _ "$gw_dir"
+check "rename: no longer ambiguous" cli_says "$gw_dir/codex-home " codex office
+check "rename: refs follow" sh -c '[ "$(HOME="$1" zsh bin/lanes list --refs | LC_ALL=C sort | tr "\n" " ")" = "Gpt Office Work " ]' _ "$cli_home"
+check "rename: not onto another profile of that app" sh -c '! HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename office gpt 2>"$1/err" && grep -q "already have a ChatGPT profile called .Gpt." "$1/err"' _ "$cli_home"
+check "rename: back into the shared name" lanes_two rename office work
+check "rename: shared again" sh -c '[ "$(HOME="$1" zsh bin/lanes list --refs | LC_ALL=C sort | tr "\n" " ")" = "Gpt chatgpt:Work claude:Work " ]' _ "$cli_home"
+check "rename: onto its folder's name drops .lanes-name" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename gpt solo >/dev/null 2>&1 && grep -qx Solo "$2/Gpt/.lanes-name" && HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename solo gpt >/dev/null 2>&1 && [ ! -e "$2/Gpt/.lanes-name" ]' _ "$cli_home" "$profiles_dir"
+check "remove: doesn't guess" sh -c '! HOME="$1" zsh bin/lanes remove work --delete-data 2>/dev/null && [ -d "$2/Work" ] && [ -d "$3" ]' _ "$cli_home" "$profiles_dir" "$gw_dir"
+check "remove: one Work leaves the other" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes remove chatgpt:work --delete-data >/dev/null 2>&1 && [ ! -e "$3" ] && [ -d "$2/Work/claude-config" ]' _ "$cli_home" "$profiles_dir" "$gw_dir"
+check "remove: the other resolves alone again" cli_says "$work_cfg -p hi" claude work -- -p hi
+cp "$cli_home/usage.tsv.saved" "$cli_home/Library/Application Support/Lanes/usage.tsv"
+rm -f "$cli_home/bin/codex" "$cli_home/usage.tsv.saved"
 rm -rf "$profiles_dir/Gpt" "$cli_home/err"
 # Other windows than Claude's are labeled by their window, in the status
 # line, run-out notes and history; Claude's output stays as it was.
@@ -170,13 +236,39 @@ if [[ -d /Applications/ChatGPT.app ]]; then
   check "chatgpt: it records its provider" grep -qx chatgpt "$gpt_dir/.lanes-provider"
   check "chatgpt: launcher is named after ChatGPT" test -x "$sandbox/Applications/ChatGPT Gpt.app/Contents/MacOS/applet"
   check "chatgpt: launcher signature verifies" codesign --verify "$sandbox/Applications/ChatGPT Gpt.app"
-  check "chatgpt: a profile's app can't change" sh -c '! HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" add gpt --provider claude' _ "$sandbox" "$installed/Contents/Resources/lanes"
+  check "chatgpt: without --provider, a ChatGPT name isn't guessed" sh -c '! HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" add gpt 2>"$1/err" && grep -q "add gpt --provider chatgpt" "$1/err" && grep -q "add gpt --provider claude" "$1/err"' _ "$sandbox" "$installed/Contents/Resources/lanes"
   check "chatgpt: a Claude profile writes no provider file" test ! -e "$sandbox/Library/Application Support/Lanes/profiles/Test/.lanes-provider"
   check "chatgpt: doctor checks ChatGPT is installed" doctor_says ok chatgpt
   check "chatgpt: doctor finds its launcher" doctor_says ok "launcher:Gpt"
   check "chatgpt: statusline leaves it out" sh -c '! HOME="$1" zsh "$2" statusline --tsv | grep -q "^Gpt"' _ "$sandbox" "$installed/Contents/Resources/lanes"
+  # "Test" on ChatGPT next to the Claude "Test": its own folder, launcher
+  # and bundle id; each launcher opens its own.
+  tg_dir="$sandbox/Library/Application Support/Lanes/profiles/Test (ChatGPT)"
+  check "same name: add Test on ChatGPT too" lanes_sb add test --provider chatgpt --color green
+  check "same name: its folder names the app" sh -c 'grep -qx chatgpt "$1/.lanes-provider" && grep -qx Test "$1/.lanes-name"' _ "$tg_dir"
+  check "same name: two launchers, each its app's" sh -c 'test -x "$1/Applications/ChatGPT Test.app/Contents/MacOS/applet" && test -x "$1/Applications/Claude Test.app/Contents/MacOS/applet"' _ "$sandbox"
+  check "same name: their bundle ids differ" sh -c '[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$1/Applications/ChatGPT Test.app/Contents/Info.plist")" = io.github.pego.lanes.profile.test-chatgpt ] && [ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$1/Applications/Claude Test.app/Contents/Info.plist")" = io.github.pego.lanes.profile.test ]' _ "$sandbox"
+  check "same name: each launcher opens its own" sh -c 'osadecompile "$1/Applications/ChatGPT Test.app/Contents/Resources/Scripts/main.scpt" | grep -q "chatgpt:test" && osadecompile "$1/Applications/Claude Test.app/Contents/Resources/Scripts/main.scpt" | grep -q "claude:test"' _ "$sandbox"
+  check "same name: doctor checks both launchers" sh -c '{ HOME="$1" LANES_WATCH_LABEL="$2" zsh "$3" doctor --tsv; true; } | grep -q "^ok	launcher:Test (ChatGPT)	Test · ChatGPT: launcher in place"' _ "$sandbox" "$label" "$installed/Contents/Resources/lanes"
+  check "same name: a rename rebuilds its launcher" sh -c 'HOME="$1" LANES_WATCH_LABEL="$2" LANES_FROM_CHOOSER=1 zsh "$3" rename chatgpt:test trial >/dev/null 2>&1 && test -x "$1/Applications/ChatGPT Trial.app/Contents/MacOS/applet" && test ! -e "$1/Applications/ChatGPT Test.app" && [ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$1/Applications/ChatGPT Trial.app/Contents/Info.plist")" = io.github.pego.lanes.profile.test-chatgpt ]' _ "$sandbox" "$label" "$installed/Contents/Resources/lanes"
+  check "same name: removing one leaves the other" sh -c 'HOME="$1" LANES_WATCH_LABEL="$2" LANES_FROM_CHOOSER=1 zsh "$3" remove trial --delete-data >/dev/null 2>&1 && test ! -e "$4" && test ! -e "$1/Applications/ChatGPT Trial.app" && test -x "$1/Applications/Claude Test.app/Contents/MacOS/applet" && test -d "$1/Library/Application Support/Lanes/profiles/Test"' _ "$sandbox" "$label" "$installed/Contents/Resources/lanes" "$tg_dir"
   lanes_sb remove gpt --delete-data >/dev/null 2>&1
 fi
+# Lane colors: the palette's names map to the stored ones, and the helper
+# draws an icon with its plate in the lane color.
+lanes_pal() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" "$@" }
+pal_dir="$sandbox/Library/Application Support/Lanes/profiles/Pal"
+check "colors: add takes a palette name" lanes_pal add pal --color coral
+check "colors: stored under its old name" grep -qx orange "$pal_dir/.lanes-color"
+check "colors: lime is new" lanes_pal color pal lime
+check "colors: lime is stored" grep -qx lime "$pal_dir/.lanes-color"
+check "colors: azure is blue" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" color pal Azure >/dev/null && grep -qx blue "$3/.lanes-color"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$pal_dir"
+check "colors: an unknown one lists the palette" sh -c 'HOME="$1" zsh "$2" color pal mauve 2>&1 | grep -qF "orange yellow lime green teal blue purple pink red"' _ "$sandbox" "$installed/Contents/Resources/lanes"
+lanes_pal remove pal --delete-data >/dev/null 2>&1
+recolored="$sandbox/recolored.icns"
+check "helper recolors an icon" "$cached/Contents/MacOS/Lanes Helper" recolor "$launcher" "$recolored" 0.31 0.66 0.94 0.9 0.4 0.25 0.975 0.975 0.975
+check "the recolored icon is a full icns" sh -c 'iconutil -c iconset "$1" -o "$2" && test -f "$2/icon_512x512@2x.png"' _ "$recolored" "$sandbox/recolored.iconset"
+
 touch -t 200001010000 "$launcher"
 setup --if-needed >/dev/null 2>&1
 check "setup --if-needed skips when current" test "$(stat -f %Sm -t %Y "$launcher")" = 2000
@@ -204,6 +296,112 @@ check "  and sets it" color_is "Client Acme" teal
 mkdir -p "$profiles/Default"
 check "an old Default profile is told to rename" says "<New Name>" color default red
 rm -rf "$profiles/Default"
+
+# ---- clone icons -------------------------------------------------------------
+# A stand-in Claude.app that exits as soon as it opens, so profiles really
+# launch (the clone, its icon) without running anything. It isn't protected
+# by App Management (unsigned, never launched by LaunchServices), so these
+# checks can't see a refused write: they check that a clone is never
+# written to in place, but replaced by a fresh bundle (a new inode).
+icons=${$(mktemp -d):A}
+icon_lanes="$installed/Contents/Resources/lanes"
+mkdir -p "$icons/Apps/Claude.app/Contents/MacOS" "$icons/Apps/Claude.app/Contents/Resources"
+print -r -- '<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Claude</string>
+<key>CFBundleIdentifier</key><string>io.github.pego.lanes.test-standin</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+</dict></plist>' > "$icons/Apps/Claude.app/Contents/Info.plist"
+print -r -- '#!/bin/sh
+[ "$1" = --hold ] && sleep 30
+exit 0' > "$icons/Apps/Claude.app/Contents/MacOS/Claude"
+chmod +x "$icons/Apps/Claude.app/Contents/MacOS/Claude"
+cp app/AppIcon.icns "$icons/Apps/Claude.app/Contents/Resources/electron.icns"
+icon_profiles="$icons/Library/Application Support/Lanes/profiles"
+icon_clones="$icons/Library/Application Support/Lanes/apps"
+# Waits for every stand-in it started to exit: a clone is only replaced
+# while nothing runs from it, so a launch right after one would skip it.
+lanes_icons() {
+  HOME="$icons" LANES_APP_DIRS="$icons/Apps" LANES_WATCH_LABEL="$label-icons" LANES_FROM_CHOOSER=1 zsh "$icon_lanes" "$@"
+  local rc=$? i
+  for i in {1..50}; do pgrep -f "$icons/Library/Application Support/Lanes/apps/" >/dev/null || break; sleep 0.1; done
+  return $rc
+}
+flag_byte() { xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d ' \n' | cut -c17-18 }
+has_icon() { [[ -f "$1/Icon"$'\r' && "$(flag_byte "$1")" == 04 ]] }
+inode() { stat -f %i "$1" }
+no_leftovers() { [[ -z "$(ls -A "$icon_clones" | grep -E '\.(new|old)-[0-9]+\.app$')" ]] }
+mkdir -p "$icon_profiles/Ico"
+print teal > "$icon_profiles/Ico/.lanes-color"
+ico="$icon_clones/Claude Ico.app"
+lanes_icons launch ico >/dev/null 2>&1
+check "icons: a first launch colors the clone" sh -c 'test -f "$1/Icon"$(printf "\r") && grep -qx "2 teal" "$2/.Claude Ico.app.icon"' _ "$ico" "$icon_clones"
+# What a lost icon leaves: the custom-icon flag and no Icon file, which
+# Finder and the Dock draw as a generic folder.
+rm -f "$ico/Icon"$'\r'
+check "icons: (a flag with no Icon file)" test "$(flag_byte "$ico")" = 04
+before=$(inode "$ico")
+lanes_icons launch ico >/dev/null 2>&1
+check "icons: launch gives it its icon back" has_icon "$ico"
+check "  on a fresh bundle, not written in place" test "$(inode "$ico")" != "$before"
+check "  and stamps it" grep -qx "2 teal" "$icon_clones/.Claude Ico.app.icon"
+check "  leaving nothing beside it" no_leftovers
+# A clone that updated itself past the installed app: its new icon comes on
+# a copy of itself, never on the older installed app.
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 2.0" "$ico/Contents/Info.plist"
+touch "$ico/Contents/own-update"
+print -- "1 teal" > "$icon_clones/.Claude Ico.app.icon"
+before=$(inode "$ico")
+lanes_icons launch ico >/dev/null 2>&1
+check "icons: a clone ahead of the app keeps its version" sh -c '[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1/Contents/Info.plist")" = 2.0 ] && test -e "$1/Contents/own-update"' _ "$ico"
+check "  on a fresh bundle with its icon" sh -c 'test "$(stat -f %i "$1")" != "$2" && test -f "$1/Icon"$(printf "\r") && grep -qx "2 teal" "$3/.Claude Ico.app.icon"' _ "$ico" "$before" "$icon_clones"
+# A running clone is left as it is; the new color comes on its next launch.
+"$ico/Contents/MacOS/Claude" --hold &
+held=$!
+before=$(inode "$ico")
+check "icons: color on a running clone waits" sh -c 'HOME="$1" LANES_APP_DIRS="$1/Apps" LANES_FROM_CHOOSER=1 zsh "$2" color ico pink 2>&1 | grep -q "changes the next time it starts"' _ "$icons" "$icon_lanes"
+check "  and leaves its bundle alone" sh -c 'test "$(stat -f %i "$1")" = "$2" && grep -qx "2 teal" "$3/.Claude Ico.app.icon"' _ "$ico" "$before" "$icon_clones"
+kill $held 2>/dev/null; wait $held 2>/dev/null
+lanes_icons launch ico >/dev/null 2>&1
+check "  until it launches again" grep -qx "2 pink" "$icon_clones/.Claude Ico.app.icon"
+check "color: a stopped clone gets it at once" sh -c 'HOME="$1" LANES_APP_DIRS="$1/Apps" LANES_FROM_CHOOSER=1 zsh "$2" color ico teal >/dev/null 2>&1 && grep -qx "2 teal" "$3/.Claude Ico.app.icon" && test -f "$4/Icon"$(printf "\r")' _ "$icons" "$icon_lanes" "$icon_clones" "$ico"
+# A helper that can't set icons: the flag must not stay without its file,
+# and no stamp, so the next launch tries again.
+cached_icons="$icons/Library/Caches/Lanes/Lanes Helper.app"
+mv "$cached_icons" "$icons/helper-real.app"
+mkdir -p "$cached_icons/Contents/MacOS" "$cached_icons/Contents/Resources"
+cp app/AppIcon.icns "$cached_icons/Contents/Resources/AppIcon.icns"
+print -r -- '#!/bin/sh
+exit 3' > "$cached_icons/Contents/MacOS/Lanes Helper"
+chmod +x "$cached_icons/Contents/MacOS/Lanes Helper"
+rm -f "$ico/Icon"$'\r'
+check "icons: a failed icon is reported" sh -c 'HOME="$1" LANES_APP_DIRS="$1/Apps" LANES_WATCH_LABEL="$2" LANES_FROM_CHOOSER=1 zsh "$3" launch ico 2>&1 >/dev/null | grep -q "Couldn.t color the icon of Claude Ico"' _ "$icons" "$label-icons" "$icon_lanes"
+lanes_icons version >/dev/null 2>&1
+check "  and clears the flag" sh -c '[ "$(xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d " \n" | cut -c17-18)" != 04 ]' _ "$ico"
+check "  and leaves no stamp" test ! -e "$icon_clones/.Claude Ico.app.icon"
+check "  nor anything beside it" no_leftovers
+rm -rf "$cached_icons"
+mv "$icons/helper-real.app" "$cached_icons"
+lanes_icons launch ico >/dev/null 2>&1
+check "  and the next launch colors it" has_icon "$ico"
+# First launches after an update: every clone is re-iconed (old stamps) and
+# the cached helper is replaced (older than the script), all at once.
+for n in 1 2 3 4 5 6; do
+  mkdir -p "$icon_profiles/Up$n"
+  lanes_icons launch up$n >/dev/null 2>&1
+  print -- "1 orange" > "$icon_clones/.Claude Up$n.app.icon"
+done
+touch -t 200001010000 "$cached_icons/Contents/MacOS/Lanes Helper"
+for n in 1 2 3 4 5 6; do lanes_icons launch up$n >"$icons/up$n.log" 2>&1 & done
+wait
+check "icons: concurrent first launches after an update all get their icon" sh -c 'for n in 1 2 3 4 5 6; do c="$1/Claude Up$n.app"; test -f "$c/Icon"$(printf "\r") && grep -qx "2 orange" "$1/.Claude Up$n.app.icon" || exit 1; done' _ "$icon_clones"
+check "  all colored, none plain" sh -c '! cat "$1"/up*.log | grep -q "Could not color\|Couldn.t color"' _ "$icons"
+check "  and the helper was replaced" sh -c 'test "$(stat -f %Sm -t %Y "$1/Contents/MacOS/Lanes Helper")" != 2000 && "$1/Contents/MacOS/Lanes Helper" focus 999999; [ $? = 3 ]' _ "$cached_icons"
+check "  with nothing left beside it" sh -c '[ "$(ls -A "$1")" = "Lanes Helper.app" ]' _ "$icons/Library/Caches/Lanes"
+check "  and no half-swapped clone" no_leftovers
+launchctl bootout "gui/$(id -u)/$label-icons" 2>/dev/null
+rm -rf "$icons"
 
 # ---- setup with ChatGPT and no Claude Desktop --------------------------------
 # Apps are only needed for their launchers: ChatGPT's are refreshed, Claude's

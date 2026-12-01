@@ -16,7 +16,10 @@
 // copy of `lanes` bundled in Resources, so the CLI, the AppleScript chooser,
 // and this app share one implementation. Profiles are discovered from the
 // filesystem (~/Library/Application Support/Lanes/profiles/<Name>) on every refresh;
-// there is no registry to sync. Running instances are detected by reading
+// there is no registry to sync. A profile's folder is its identity
+// (Profile.id); its name is the folder's, or the one in .lanes-name (a
+// name is unique within one app, so a second app's "Work" lives in "Work
+// (ChatGPT)"; see "names" in bin/lanes). Running instances are detected by reading
 // each app process's --user-data-dir argument out of `ps`, because all
 // instances share one binary and differ only in that flag.
 
@@ -29,14 +32,33 @@ import UniformTypeIdentifiers
 // MARK: - Model
 
 struct Profile: Identifiable, Hashable {
-    let name: String
+    let name: String              // as shown; unique within one app only
     let dataDir: String?          // nil = the default Claude install
     let colorName: String
     var providerID = Providers.defaultID
-    var id: String { name }
+    // Its folder's name: unique, and kept across renames. Everything Lanes
+    // remembers about a profile (usage, history, alerts) goes by it.
+    var id: String { dataDir.map { ($0 as NSString).lastPathComponent } ?? name }
     var isDefault: Bool { dataDir == nil }
     var color: ProfileColor { ProfileColor.named(colorName) }
     var provider: any Provider { Providers.named(providerID) }
+    // How the CLI is told which profile: "chatgpt:Work" is never ambiguous.
+    var cliRef: String { "\(providerID):\(name)" }
+
+    // The name of the profile in a folder: its .lanes-name, else the folder's.
+    static func name(ofProfileAt dir: String) -> String {
+        let text = (try? String(contentsOfFile: dir + "/.lanes-name", encoding: .utf8)) ?? ""
+        let first = text.split(whereSeparator: \.isNewline).first.map(String.init)?
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        return first.isEmpty ? (dir as NSString).lastPathComponent : first
+    }
+
+    // "Work", or "Work · ChatGPT" when another app has a "Work" too: for
+    // texts that don't show the app (notifications, alerts, file names).
+    func label(among all: [Profile]) -> String {
+        all.contains { $0.providerID != providerID && $0.name.caseInsensitiveCompare(name) == .orderedSame }
+            ? "\(name) · \(provider.name)" : name
+    }
 }
 
 final class ProfileStore: ObservableObject {
@@ -253,7 +275,7 @@ final class ProfileStore: ObservableObject {
                 if fm.fileExists(atPath: full, isDirectory: &isDir), isDir.boolValue {
                     let color = (try? String(contentsOfFile: full + "/.lanes-color", encoding: .utf8))?
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? "orange"
-                    list.append(Profile(name: entry, dataDir: full, colorName: color,
+                    list.append(Profile(name: Profile.name(ofProfileAt: full), dataDir: full, colorName: color,
                                         providerID: Providers.id(ofProfileAt: full)))
                 }
             }
@@ -309,7 +331,7 @@ final class ProfileStore: ObservableObject {
             for p in profiles where !p.isDefault && p.providerID == claude.id {
                 if let v = bundleVersion(claude.clonePath(in: clonesDir, profile: p.name)),
                    versionLessThan(v, installed) {
-                    behind.append(p.name)
+                    behind.append(label(p))
                 }
             }
         }
@@ -324,22 +346,29 @@ final class ProfileStore: ObservableObject {
             // lanes launch runs the profile from its own Claude.app clone (the
             // Dock tile wears the profile color and owns the window) or
             // focuses the running instance without spawning a new window.
-            callCdp(["launch", p.name])
+            callCdp(["launch", p.cliRef])
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { self.refreshRunning() }
     }
 
     // `--` ends the options: a typed name like "-work" goes through as is.
     func add(_ name: String, color: String, provider: String = Providers.defaultID) {
-        callCdp(["add", "--color", color] + (provider == Providers.defaultID ? [] : ["--provider", provider]) + ["--", name])
+        // Always with its app: the same name may be another app's profile.
+        callCdp(["add", "--color", color, "--provider", provider, "--", name])
     }
 
     func setColor(_ p: Profile, color: String) {
-        callCdp(["color", p.name, color])
+        callCdp(["color", p.cliRef, color])
     }
 
     func remove(_ p: Profile, deleteData: Bool) {
-        callCdp(["remove", p.name, deleteData ? "--delete-data" : "--keep-data"])
+        callCdp(["remove", p.cliRef, deleteData ? "--delete-data" : "--keep-data"])
+    }
+
+    // A profile's name where its app isn't shown (see Profile.label).
+    func label(_ p: Profile) -> String { p.label(among: profiles) }
+    func label(ofID id: String) -> String {
+        profiles.first { $0.id == id }.map(label) ?? id
     }
 
     // A new version's first launch points launchers, watchdog and helper at
@@ -379,12 +408,13 @@ final class ProfileStore: ObservableObject {
     // Saves a profile's usage history as CSV wherever the user picks.
     func exportHistory(_ p: Profile) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "Lanes \(p.name) usage.csv"
+        let label = label(p)
+        panel.nameFieldStringValue = "Lanes \(label) usage.csv"
         panel.allowedContentTypes = [.commaSeparatedText]
-        panel.message = "The last 30 days of \(p.name)'s usage, one reading every ten minutes."
+        panel.message = "The last 30 days of \(label)'s usage, one reading every ten minutes."
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try UsageHistory.csv(history[p.name] ?? []).write(to: url, atomically: true, encoding: .utf8) }
+        do { try UsageHistory.csv(history[p.id] ?? []).write(to: url, atomically: true, encoding: .utf8) }
         catch { errorMessage = error.localizedDescription }
     }
 
@@ -424,13 +454,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func handleGetURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
               let url = URL(string: s) else { return }
-        // lanes:// comes from the widget: launch?profile=<name>, or open.
+        // lanes:// comes from the widget: launch?profile=<name>&provider=<id>, or open.
         if url.scheme?.lowercased() == "lanes" {
             DispatchQueue.main.async {
                 let store = ProfileStore.shared
-                let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                    .queryItems?.first { $0.name == "profile" }?.value
-                if url.host == "launch", let name, let p = store.profiles.first(where: { $0.name == name }) {
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let name = items.first { $0.name == "profile" }?.value
+                let provider = items.first { $0.name == "provider" }?.value ?? Providers.defaultID
+                if url.host == "launch", let name,
+                   let p = store.profiles.first(where: { $0.name == name && $0.providerID == provider }) {
                     store.launch(p)
                 } else {
                     GlobalShortcut.togglePanel()

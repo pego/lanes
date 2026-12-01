@@ -18,7 +18,8 @@ struct ClaudeProvider: Provider {
     let configSubdir = "claude-config"
     let linkScheme: String? = "claude"
     let updater = UpdaterKind.squirrel
-    let iconStyle = IconStyle.hueShift
+    // A coral plate with a white glyph.
+    let iconStyle = IconStyle(plate: [0.898, 0.398, 0.253], glyph: [0.975, 0.975, 0.975])
     var defaultDataDir: String { NSHomeDirectory() + "/Library/Application Support/Claude" }
     let usageService = "claude.ai"
     let keychainItem: String? = "Claude Safe Storage"

@@ -26,7 +26,7 @@ set -euo pipefail
 # (FUNCTION_ARGZERO), which would break the self-copy into the chooser bundle.
 SCRIPT_PATH="${0:A}"
 
-LANES_VERSION="0.10.0"
+LANES_VERSION="1.0.0"
 
 APP_SUPPORT="$HOME/Library/Application Support"
 LAUNCHER_DIR="$HOME/Applications"
@@ -51,20 +51,12 @@ PROFILES_DIR="$DATA_DIR/profiles"
 WATCH_LABEL="${LANES_WATCH_LABEL:-$BUNDLE_PREFIX.watch}"  # override: tests
 WATCH_PLIST="$HOME/Library/LaunchAgents/$WATCH_LABEL.plist"
 
-# Per-profile icon colors: hue rotation (degrees) applied to Claude's icon.
-# The white spark is unaffected by hue shifts; only the orange square moves.
-# A profile's color lives in <dataDir>/.lanes-color so it travels with the
-# profile folder — consistent with the no-registry design.
-typeset -A HUES=(
-  orange 0
-  red    -25
-  yellow 40
-  green  110
-  teal   160
-  blue   200
-  purple 250
-  pink   310
-)
+# Lane colors, in the palette's order. A profile's color lives in
+# <dataDir>/.lanes-color so it travels with the profile folder — consistent
+# with the no-registry design. The names predate Lanes' own palette and stay
+# as they were stored ("orange" is Coral); the palette's names work too (see
+# color_name). Their RGB values are in PLATES, below.
+COLORS=(orange yellow lime green teal blue purple pink red)
 
 # ---- helpers ---------------------------------------------------------------
 
@@ -99,8 +91,9 @@ provider_known() { (( ${PROVIDERS[(Ie)$1]} )) }
 #   config_env  the env var pointing it at a profile's private config dir…
 #   config_dir  …and that dir's name inside the profile folder
 #   display     how it's called in prose
-#   icon_style  hue: its icon hue-rotated to the profile color; plate: a
-#               monochrome icon whose plate takes the color
+#   icon_plate  its icon's plate color, sRGB 0…1: the part that takes the
+#               lane color (see the helper's recolor)
+#   icon_glyph  its icon's glyph color, which stays as it is
 #   download    where to get it
 provider_value() {
   case "$1:$2" in
@@ -110,7 +103,8 @@ provider_value() {
     claude:config_env)  print -- "CLAUDE_CONFIG_DIR" ;;
     claude:config_dir)  print -- "claude-config" ;;
     claude:display)     print -- "Claude Desktop" ;;
-    claude:icon_style)  print -- "hue" ;;
+    claude:icon_plate)  print -- "0.898 0.398 0.253" ;;
+    claude:icon_glyph)  print -- "0.975 0.975 0.975" ;;
     claude:download)    print -- "claude.ai/download" ;;
     chatgpt:name)       print -- "ChatGPT" ;;
     chatgpt:apps)       print -l -- "/Applications/ChatGPT.app" "$HOME/Applications/ChatGPT.app" ;;
@@ -118,7 +112,8 @@ provider_value() {
     chatgpt:config_env) print -- "CODEX_HOME" ;;
     chatgpt:config_dir) print -- "codex-home" ;;
     chatgpt:display)    print -- "ChatGPT" ;;
-    chatgpt:icon_style) print -- "plate" ;;
+    chatgpt:icon_plate) print -- "0.950 0.950 0.953" ;;
+    chatgpt:icon_glyph) print -- "0.113 0.120 0.157" ;;
     chatgpt:download)   print -- "chatgpt.com/download" ;;
     *) err "Unknown provider value '$2' for '$1'." ;;
   esac
@@ -147,10 +142,148 @@ named_provider_of_profile() {
   provider_known "$p" && print -- "$p" || print -- claude
 }
 
-# "Claude Work.app": the name of a profile's clone (in CLONES_DIR) and of its
-# launcher (in LAUNCHER_DIR).
+# A provider's app name, or the id of one this Lanes doesn't know.
+provider_name() {
+  provider_known "$1" && provider_value "$1" name || print -- "$1"
+}
+
+# ---- names -------------------------------------------------------------------
+# A profile's folder is its identity: it never moves, so its data, its Claude
+# Code config (whose Keychain item is named after the config dir's path) and
+# its usage history stay put. Its name is what it's called: the folder's name,
+# or the one in an optional .lanes-name file next to .lanes-color. A name is
+# unique within one app, so "Work" can be a Claude profile and a ChatGPT one;
+# the second one's folder is "Work (ChatGPT)" (see new_profile_dir), and a
+# rename only rewrites .lanes-name. The app reads the same file
+# (app/Lanes.swift).
+
+# The name of the profile in folder $1.
+display_of_profile() {
+  local f="$1/.lanes-name" n=""
+  [[ -f "$f" ]] && n=$(head -1 "$f")
+  n="${${n##[[:space:]]#}%%[[:space:]]#}"
+  print -- "${n:-${1:t}}"
+}
+
+# Writes a profile's name: no file when it's the folder's own.
+set_display_of_profile() {
+  if [[ "$2" == "${1:t}" ]]; then rm -f "$1/.lanes-name"; else print -- "$2" > "$1/.lanes-name"; fi
+}
+
+# The folder for a new profile called $1 on provider $2: "Work", or "Work
+# (ChatGPT)" when another app's profile (or a renamed one) has that folder.
+new_profile_dir() {
+  local d="$PROFILES_DIR/$1" base i=2
+  [[ -e "$d" ]] || { print -- "$d"; return }
+  base="$1 ($(provider_name "$2"))"
+  d="$PROFILES_DIR/$base"
+  while [[ -e "$d" ]]; do d="$PROFILES_DIR/$base $i"; i=$(( i + 1 )); done
+  print -- "$d"
+}
+
+# Profile folders, one per line, whose name is $1 (any case), of provider $2
+# if given.
+profiles_named() {
+  local d
+  for d in "$PROFILES_DIR"/*(N/); do
+    [[ "${(L)$(display_of_profile "$d")}" == "${(L)1}" ]] || continue
+    [[ -z "${2:-}" || "$(provider_of_profile "$d")" == "$2" ]] || continue
+    print -- "$d"
+  done
+}
+
+# How a profile is called where its app isn't shown: "Work", or "Work ·
+# ChatGPT" when another app has a "Work" too.
+profile_label() {
+  local name p d
+  name=$(display_of_profile "$1")
+  p=$(provider_of_profile "$1")
+  for d in "${(@f)$(profiles_named "$name")}"; do
+    [[ -n "$d" && "$(provider_of_profile "$d")" != "$p" ]] && { print -- "$name · $(provider_name "$p")"; return }
+  done
+  print -- "$name"
+}
+
+# What to type for a profile: "Work", or "chatgpt:Work" when its name is
+# on another app too.
+profile_ref() {
+  local name
+  name=$(display_of_profile "$1")
+  [[ "$(profile_label "$1")" == *" · "* ]] && print -- "$(provider_of_profile "$1"):$name" || print -- "$name"
+}
+
+# Splits a profile as given on the command line, "work" or "chatgpt:work",
+# into REPLY (the name, as it's displayed) and REPLY_PROVIDER (empty: any).
+# $2: a provider the command already implies (--provider, lanes codex); a
+# prefix naming another one is an error.
+parse_profile_arg() {
+  local raw="$1" want="${2:-}"
+  REPLY_PROVIDER="$want"
+  if [[ "$raw" =~ '^([a-z0-9_-]+):(.*)$' ]]; then
+    raw="${match[2]}"
+    [[ -z "$want" || "$want" == "${match[1]}" ]] ||
+      err "'$1' names a $(provider_name "${match[1]}") profile, but this is about $(provider_name "$want") ones."
+    REPLY_PROVIDER="${match[1]}"
+  fi
+  REPLY=$(displayify "$(slugify "$raw")")
+}
+
+# The one profile folder a name means. With none, or with that name on
+# several apps and nothing saying which, it fails and says how to pick:
+#   $1 the name as given  $2 the provider, if implied  $3 the command, for
+#   the hints ("launch", "color", …)  $4 the rest of that command line
+resolve_profile() {
+  local raw="$1" cmd="${3:-launch}" rest="${4:-}" d p
+  [[ -n "$raw" ]] || err "No profile given."
+  parse_profile_arg "$raw" "${2:-}"
+  local name="$REPLY" want="$REPLY_PROVIDER"
+  local -a dirs=("${(@f)$(profiles_named "$name" "$want")}")
+  dirs=(${dirs:#})
+  if (( $#dirs == 1 )); then
+    print -- "${dirs[1]}"
+    return 0
+  fi
+  if (( $#dirs == 0 )); then
+    [[ "$name" != "Default" ]] ||
+      err "\"Default\" is your main $(provider_name "${want:-claude}"), not a profile. Open $(provider_name "${want:-claude}") itself."
+    [[ -n "$want" ]] || err "Profile '$name' not found. Create it with: lanes add -- ${(q-)name}"
+    local -a other=("${(@f)$(profiles_named "$name")}")
+    other=(${other:#})
+    (( $#other )) &&
+      err "'$name' is a $(provider_name "$(provider_of_profile "${other[1]}")") profile, not a $(provider_name "$want") one."
+    err "No $(provider_name "$want") profile named '$name'. Create it with: lanes add${${want:#claude}:+ --provider $want} -- ${(q-)name}"
+  fi
+  print -u2 -- "✗ '$name' is a profile on more than one app. Say which:"
+  for d in "${dirs[@]}"; do
+    p=$(provider_of_profile "$d")
+    print -u2 -- "    lanes $cmd $p:$(slugify "$name")${rest:+ $rest}    ($(provider_name "$p"))"
+  done
+  exit 1
+}
+
+# The command that (re)builds the launcher of the profile in folder $1, for
+# hints: with --provider for another app than Claude, which also says which
+# one a shared name means. A "Default" profile made before lanes add refused
+# that name can't be re-added as is (and its folder would pass for the
+# app's Default lane): its folder has to be renamed first, and lanes add
+# then picks up its data folder.
+add_hint() {
+  local p name flag=""
+  p=$(provider_of_profile "$1")
+  name=$(display_of_profile "$1")
+  [[ "$p" == claude ]] || flag=" --provider $p"
+  if [[ "${1:t}" == "Default" ]]; then
+    print -r -- "mv \"$1\" \"$PROFILES_DIR/<New Name>\" && lanes add$flag \"<new name>\""
+  else
+    print -r -- "lanes add$flag -- ${(q-)name}"
+  fi
+}
+
+# "Claude Work.app": the name of the clone (in CLONES_DIR) and of the
+# launcher (in LAUNCHER_DIR) of the profile in folder $1. Names are unique
+# within an app, so these never collide.
 profile_app_name() {
-  print -- "$(provider_value "$(named_provider_of_profile "$PROFILES_DIR/$1")" name) $1.app"
+  print -- "$(provider_value "$(named_provider_of_profile "$1")" name) $(display_of_profile "$1").app"
 }
 clone_of_profile() { print -- "$CLONES_DIR/$(profile_app_name "$1")" }
 launcher_of_profile() { print -- "$LAUNCHER_DIR/$(profile_app_name "$1")" }
@@ -221,32 +354,78 @@ swift_compile() {
 # any Dock flash show "Lanes Helper" with the manager's grid icon
 # instead of an anonymous "tinticon".
 HELPER_NAME="$APP_NAME Helper"
+HELPER_BUNDLE="$CACHE_DIR/$HELPER_NAME.app"
+HELPER_TOOL="$HELPER_BUNDLE/Contents/MacOS/$HELPER_NAME"
 ensure_tint_tool() {
-  local bundle="$CACHE_DIR/$HELPER_NAME.app"
-  local tool="$bundle/Contents/MacOS/$HELPER_NAME"
-  local icns="$bundle/Contents/Resources/AppIcon.icns"
-  if [[ -x "$tool" && ! "$SCRIPT_PATH" -nt "$tool" ]]; then
-    [[ -f "$icns" ]] || helper_icon "$tool" "$icns"
-    print -- "$tool"
+  # The first use after an update replaces the cached copy. Every clone and
+  # launcher opened in the same minute gets here at once, so the copy is
+  # made aside and swapped in, one caller at a time: callers used to delete
+  # and copy the bundle over each other, or run it half-copied.
+  if ! helper_current; then
+    with_lock "$CACHE_DIR/.helper.lock" install_helper || return 1
+  fi
+  [[ -x "$HELPER_TOOL" ]] || return 1
+  print -- "$HELPER_TOOL"
+}
+
+helper_current() {
+  [[ -x "$HELPER_TOOL" && ! "$SCRIPT_PATH" -nt "$HELPER_TOOL" && -f "$HELPER_BUNDLE/Contents/Resources/AppIcon.icns" ]]
+}
+
+# Brings the cached helper up to date; run under the helper lock. A caller
+# that waited for the lock finds it already done.
+install_helper() {
+  local icns="$HELPER_BUNDLE/Contents/Resources/AppIcon.icns" m prebuilt new old
+  if [[ -x "$HELPER_TOOL" && ! "$SCRIPT_PATH" -nt "$HELPER_TOOL" ]]; then
+    # Current, but its icon could not be drawn yet (no Claude.app then).
+    [[ -f "$icns" ]] || helper_icon "$HELPER_TOOL" "$icns"
     return 0
   fi
-  local m prebuilt
+  mkdir -p "$CACHE_DIR" || return 1
+  new="$CACHE_DIR/.$HELPER_NAME.new-$$.app"
+  old="$CACHE_DIR/.$HELPER_NAME.old-$$.app"
+  rm -rf "$new" "$old"
   m=$(manager_app) && prebuilt="$m/Contents/Resources/$HELPER_NAME.app"
   if [[ -n "$prebuilt" && -x "$prebuilt/Contents/MacOS/$HELPER_NAME" ]]; then
     # The copy drops the download's quarantine flag: launchers exec the
     # helper outside the manager app the user approved in Gatekeeper, and
     # macOS kills a quarantined, unnotarized binary on exec. ditto --noqtn
     # does not remove it.
-    rm -rf "$bundle"
-    mkdir -p "$CACHE_DIR"
-    ditto "$prebuilt" "$bundle"
-    xattr -dr com.apple.quarantine "$bundle" 2>/dev/null || true
-    touch "$tool"
+    ditto "$prebuilt" "$new" || { rm -rf "$new"; return 1 }
+    xattr -dr com.apple.quarantine "$new" 2>/dev/null || true
   else
-    build_helper "$bundle" 2>/dev/null || return 1
+    build_helper "$new" 2>/dev/null || { rm -rf "$new"; return 1 }
   fi
-  helper_icon "$tool" "$icns"
-  print -- "$tool"
+  touch "$new/Contents/MacOS/$HELPER_NAME"
+  helper_icon "$new/Contents/MacOS/$HELPER_NAME" "$new/Contents/Resources/AppIcon.icns"
+  # Two renames: the path is missing only between them, never half-copied.
+  # A helper still running from the old copy keeps running.
+  if [[ -e "$HELPER_BUNDLE" ]]; then
+    mv "$HELPER_BUNDLE" "$old" || { rm -rf "$new"; return 1 }
+  fi
+  mv "$new" "$HELPER_BUNDLE" || { rm -rf "$new"; return 1 }
+  rm -rf "$old"
+}
+
+# Runs "$@" holding lock $1 (a directory), so only one caller at a time does
+# it. A lock whose holder died is taken over after two minutes, and a caller
+# that waited that long goes ahead anyway. "$@" runs with errexit off, so
+# it checks its own steps.
+with_lock() {
+  local lock="$1" i rc=0
+  shift
+  mkdir -p "${lock:h}" 2>/dev/null || true
+  for i in {1..600}; do
+    mkdir "$lock" 2>/dev/null && break
+    if [[ -n "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ]]; then
+      rm -rf "$lock"
+      continue
+    fi
+    sleep 0.2
+  done
+  "$@" || rc=$?
+  rmdir "$lock" 2>/dev/null || true
+  return $rc
 }
 
 # Writes the helper .app bundle to $1. Needs swiftc.
@@ -259,9 +438,10 @@ build_helper() {
 import AppKit
 import CoreImage
 
-// helper tint <src.app|.icns> <dst.icns> <hueDegrees>   hue-rotated copy
-// helper grid <src.app|.icns> <dst.icns>                quartered multi-hue manager icon
-// helper plate <src.app|.icns> <dst.icns> <r> <g> <b>   monochrome icon, plate in that color
+// helper recolor <src.app|.icns> <dst.icns> <lane r g b> <plate r g b> <glyph r g b>
+//                                                  the icon with its plate in the lane color
+// helper grid <src.app|.icns> <dst.icns> <plate r g b> <glyph r g b>
+//                                                  quartered multi-color manager icon
 // helper seticon <icon> <target>                   Finder custom icon (Dock honors it,
 //                                                  and it does not break code signatures)
 // helper focus <pid>                               activate a running app by pid
@@ -296,35 +476,41 @@ let iconset = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("tint-\(ProcessInfo.processInfo.processIdentifier).iconset")
 try! FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 
-func tintedCG(_ hue: Double, px: Int, plate: [Double]? = nil) -> CGImage? {
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
-                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                     isPlanar: false, colorSpaceName: .calibratedRGB,
-                                     bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+// Repaints the icon's plate in the lane color and keeps its glyph: each
+// pixel sits on the line from the plate color to the glyph color (t: 0 on
+// the plate, 1 on the glyph, in between on edges and in the plate's light
+// and shade) and is redrawn at the same t between the lane color and the
+// glyph color. The app's recolorPlate (app/Components.swift) is the same code.
+func recolorCG(px: Int, lane: [Double], plate: [Double], glyph: [Double]) -> CGImage? {
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: px * 4,
+                              space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+          let data = ctx.data else { return nil }
     NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
     src.draw(in: CGRect(x: 0, y: 0, width: px, height: px))
     NSGraphicsContext.restoreGraphicsState()
-    guard let ci = CIImage(bitmapImageRep: rep) else { return nil }
-    var out = ci
-    if let plate, plate.count == 3 {
-        // White times the color is the color; the dark glyph stays dark and
-        // the transparent corners transparent (same as the app's window).
-        let f = CIFilter(name: "CIColorMatrix")!
-        f.setValue(ci, forKey: kCIInputImageKey)
-        f.setValue(CIVector(x: plate[0], y: 0, z: 0, w: 0), forKey: "inputRVector")
-        f.setValue(CIVector(x: 0, y: plate[1], z: 0, w: 0), forKey: "inputGVector")
-        f.setValue(CIVector(x: 0, y: 0, z: plate[2], w: 0), forKey: "inputBVector")
-        guard let o = f.outputImage else { return nil }
-        out = o
-    } else if hue != 0 {
-        let f = CIFilter(name: "CIHueAdjust")!
-        f.setValue(ci, forKey: kCIInputImageKey)
-        f.setValue(hue * .pi / 180, forKey: kCIInputAngleKey)
-        guard let o = f.outputImage else { return nil }
-        out = o
+    let d = (0..<3).map { glyph[$0] - plate[$0] }
+    let dd = d.reduce(0) { $0 + $1 * $1 }
+    guard dd > 0 else { return ctx.makeImage() }
+    let buf = data.bindMemory(to: UInt8.self, capacity: px * px * 4)
+    for i in stride(from: 0, to: px * px * 4, by: 4) {
+        let a = Double(buf[i + 3])
+        if a == 0 { continue }
+        var t = 0.0
+        for c in 0..<3 { t += (Double(buf[i + c]) / a - plate[c]) * d[c] }
+        t = min(max(t / dd, -0.5), 1)
+        for c in 0..<3 {
+            let v = lane[c] * (1 - t) + glyph[c] * t
+            buf[i + c] = UInt8((min(max(v, 0), 1) * a).rounded())
+        }
     }
-    return CIContext().createCGImage(out, from: CGRect(x: 0, y: 0, width: px, height: px))
+    return ctx.makeImage()
+}
+
+func rgb(_ from: Int) -> [Double] {
+    let v = a.dropFirst(from).prefix(3).compactMap(Double.init)
+    return v.count == 3 ? v : [1, 1, 1]
 }
 
 func emit(_ size: Int, _ scale: Int) {
@@ -337,36 +523,28 @@ func emit(_ size: Int, _ scale: Int) {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = ctx
     if mode == "grid" {
-        // One full-size Claude icon, quartered: each quadrant shows the same
-        // icon in a different hue. Full render clipped per quadrant, so the
+        // One full-size icon, quartered: each quadrant shows the same icon in
+        // a different lane color. Full render clipped per quadrant, so the
         // artwork lines up seamlessly across the color boundaries.
-        // Top-left orange, top-right blue, bottom-left green, bottom-right
-        // purple (rects below are in CG bottom-left coordinates).
+        // Top-left Coral, top-right Azure, bottom-left Green, bottom-right
+        // Violet (rects below are in CG bottom-left coordinates).
         let half = Double(px) / 2
-        let quadrants: [(Double, CGRect)] = [
-            (0,   CGRect(x: 0,    y: half, width: half, height: half)),
-            (200, CGRect(x: half, y: half, width: half, height: half)),
-            (110, CGRect(x: 0,    y: 0,    width: half, height: half)),
-            (250, CGRect(x: half, y: 0,    width: half, height: half)),
+        let quadrants: [([Double], CGRect)] = [
+            ([0.957, 0.451, 0.412], CGRect(x: 0,    y: half, width: half, height: half)),
+            ([0.310, 0.659, 0.941], CGRect(x: half, y: half, width: half, height: half)),
+            ([0.239, 0.745, 0.478], CGRect(x: 0,    y: 0,    width: half, height: half)),
+            ([0.557, 0.486, 0.941], CGRect(x: half, y: 0,    width: half, height: half)),
         ]
         let full = CGRect(x: 0, y: 0, width: px, height: px)
-        for (hue, rect) in quadrants {
-            guard let cg = tintedCG(hue, px: px) else { continue }
+        for (lane, rect) in quadrants {
+            guard let cg = recolorCG(px: px, lane: lane, plate: rgb(4), glyph: rgb(7)) else { continue }
             ctx.cgContext.saveGState()
             ctx.cgContext.clip(to: rect)
             ctx.cgContext.draw(cg, in: full)
             ctx.cgContext.restoreGState()
         }
-    } else if mode == "plate" {
-        let rgb = a.dropFirst(4).prefix(3).compactMap(Double.init)
-        if let cg = tintedCG(0, px: px, plate: rgb.count == 3 ? Array(rgb) : [1, 1, 1]) {
-            ctx.cgContext.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
-        }
-    } else {
-        let hue = a.count > 4 ? (Double(a[4]) ?? 0) : 0
-        if let cg = tintedCG(hue, px: px) {
-            ctx.cgContext.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
-        }
+    } else if let cg = recolorCG(px: px, lane: rgb(4), plate: rgb(7), glyph: rgb(10)) {
+        ctx.cgContext.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
     }
     NSGraphicsContext.restoreGraphicsState()
     guard let png = canvas.representation(using: .png, properties: [:]) else { return }
@@ -401,44 +579,40 @@ EOF
   /usr/bin/codesign --force --sign - "$bundle" 2>/dev/null
 }
 
-# The helper's own icon is the same multi-hue grid as the manager app. Skipped
+# The helper's own icon is the same multi-color grid as the manager app. Skipped
 # silently when Claude.app is missing; retried on the next call. Re-signs the
 # bundle, whose seal the new resource broke.
 helper_icon() {
   local tool="$1" out="$2" claude_app
   claude_app=$(find_claude_app 2>/dev/null) || return 0
-  "$tool" grid "$claude_app" "$out" 2>/dev/null &&
+  "$tool" grid "$claude_app" "$out" ${=$(provider_value claude icon_plate)} ${=$(provider_value claude icon_glyph)} 2>/dev/null &&
     /usr/bin/codesign --force --sign - "${tool:h:h:h}" 2>/dev/null || true
 }
 
 # Writes the profile icon to the given path: the app's current icon (from
-# the app, not its legacy .icns) in the profile color: Claude's hue-rotated
-# when hue != 0 (hue 0 still goes through the helper so orange profiles get
-# the same shape), ChatGPT's on a plate of the color. Without the helper,
-# falls back to the bundle's .icns. Returns 1 if no source icon.
+# the app, not its legacy .icns) with its plate in the profile color and its
+# glyph as it is. Without the helper, falls back to the bundle's .icns.
+# Returns 1 if no source icon.
 make_icns() {
-  local app="$1" color="$2" out="$3" provider="${4:-claude}" icns tool hue
-  hue=$(hue_for_color "$color")
+  local app="$1" color="$2" out="$3" provider="${4:-claude}" icns tool
   if tool=$(ensure_tint_tool); then
-    if [[ "$(provider_value "$provider" icon_style)" == plate ]]; then
-      "$tool" plate "$app" "$out" ${=PLATES[$color]:-1 1 1} 2>/dev/null && return 0
-    else
-      "$tool" tint "$app" "$out" "$hue" 2>/dev/null && return 0
-    fi
+    "$tool" recolor "$app" "$out" ${=PLATES[$color]:-${PLATES[orange]}} \
+      ${=$(provider_value "$provider" icon_plate)} ${=$(provider_value "$provider" icon_glyph)} \
+      2>/dev/null && return 0
   fi
   icns=$(print -l -- "$app/Contents/Resources"/*.icns(N) | head -1)
   [[ -n "$icns" ]] || return 1
-  [[ "$hue" != "0" || "$provider" != claude ]] &&
-    warn "Could not tint icon (swiftc missing?). Using the plain $(provider_value "$provider" name) icon."
+  warn "Could not color the icon (swiftc missing?). Using the plain $(provider_value "$provider" name) icon."
   cp "$icns" "$out"
 }
 
-# The manager app's own icon: a 2x2 multi-hue grid so the Dock/Spotlight
+# The manager app's own icon: a 2x2 multi-color grid so the Dock/Spotlight
 # entry is distinguishable from an actual Claude instance. Falls back to
 # the plain Claude icon when swiftc is unavailable.
 make_manager_icns() {
   local claude_app="$1" out="$2" icns tool
-  if tool=$(ensure_tint_tool) && "$tool" grid "$claude_app" "$out" 2>/dev/null; then
+  if tool=$(ensure_tint_tool) &&
+     "$tool" grid "$claude_app" "$out" ${=$(provider_value claude icon_plate)} ${=$(provider_value claude icon_glyph)} 2>/dev/null; then
     return 0
   fi
   icns=$(print -l -- "$claude_app/Contents/Resources"/*.icns(N) | head -1)
@@ -446,22 +620,33 @@ make_manager_icns() {
   cp "$icns" "$out"
 }
 
-hue_for_color() {
-  print -- "${HUES[$1]:-0}"
+# The lane colors as sRGB 0…1: the plate of a profile's icon and the lane in
+# the app. Mirrors ProfileColor in app/Shared.swift.
+typeset -A PLATES=(
+  orange "0.957 0.451 0.412"
+  yellow "0.949 0.663 0.231"
+  lime   "0.639 0.812 0.333"
+  green  "0.239 0.745 0.478"
+  teal   "0.169 0.702 0.694"
+  blue   "0.310 0.659 0.941"
+  purple "0.557 0.486 0.941"
+  pink   "0.886 0.400 0.620"
+  red    "0.784 0.212 0.290"
+)
+
+# A color as stored: its stored name, or the palette's name for it
+# (coral → orange). Empty for an unknown one.
+color_name() {
+  local c="${1:l}"
+  case "$c" in
+    coral) c=orange ;; amber) c=yellow ;; azure) c=blue ;; violet) c=purple ;;
+  esac
+  (( ${COLORS[(Ie)$c]} )) && print -- "$c"
 }
 
-# The same colors as RGB, for a monochrome icon (ChatGPT's): its white plate
-# is multiplied into the color. Mirrors ProfileColor in app/Shared.swift.
-typeset -A PLATES=(
-  orange "0.85 0.47 0.34"
-  red    "0.86 0.34 0.32"
-  yellow "0.80 0.63 0.25"
-  green  "0.36 0.69 0.42"
-  teal   "0.27 0.65 0.62"
-  blue   "0.33 0.56 0.83"
-  purple "0.62 0.47 0.83"
-  pink   "0.83 0.42 0.62"
-)
+# Bumped when the way profile icons are drawn changes, so every clone and
+# launcher is re-iconed once (see ensure_clone, sync_install).
+ICON_VERSION=2
 
 app_version() {
   /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1/Contents/Info.plist" 2>/dev/null || print -- "?"
@@ -564,7 +749,8 @@ launch_clone() {
     --args --user-data-dir="$data_dir"
 }
 
-# Clone processes running WITHOUT --user-data-dir, as "pid<TAB>Display".
+# Clone processes running WITHOUT --user-data-dir, as
+# "pid<TAB>provider<TAB>Display".
 # Squirrel's post-update relaunch (ShipIt) — and a click on a Dock/Recents
 # entry — start the bundle by URL with no argv and no env, so the clone
 # comes up on the DEFAULT userData: default account, orange Dock icon, but
@@ -579,7 +765,7 @@ stray_pids() {
       pid="${line##[[:space:]]#}"; pid="${pid%% *}"
       cmd="${line#*"$CLONES_DIR/"}"
       display="${${cmd%%.app$exe*}#$name }"
-      [[ -n "$display" ]] && print -- "$pid"$'\t'"$display"
+      [[ -n "$display" ]] && print -- "$pid"$'\t'"$p"$'\t'"$display"
     done || true
   done
 }
@@ -587,8 +773,8 @@ stray_pids() {
 # Quits every stray clone and relaunches it as its profile. Idempotent:
 # converges to "every clone process carries its --user-data-dir".
 adopt_strays() {
-  local entry pid display i
-  stray_pids | while IFS=$'\t' read -r pid display; do
+  local entry pid provider display i
+  stray_pids | while IFS=$'\t' read -r pid provider display; do
     info "Clone '$display' is running without its profile (post-update relaunch?) — re-homing."
     kill -TERM "$pid" 2>/dev/null || continue
     for i in {1..30}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
@@ -600,77 +786,196 @@ adopt_strays() {
     # a job and collected with wait, not `( … ) || warn`: zsh turns errexit
     # off for everything left of `||`, so a failing step would not stop
     # launch_profile. stdin from /dev/null: the loop reads stray_pids from it.
-    ( launch_profile "$display" ) </dev/null &
+    # Within its app: the same name may be another app's profile.
+    ( launch_profile "$provider:$display" ) </dev/null &
     wait $! || warn "Couldn't re-home '$display'."
   done
 }
 
-# Sets the clone's Finder custom icon to the profile color. Finder icons are
+# A clone wears the profile color as its Finder custom icon. Finder icons are
 # metadata — the Developer ID signature stays valid, which is the entire
 # reason clones are safe: Keychain keeps trusting the app.
-apply_clone_icon() {
-  local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}" tool tmp
-  tool=$(ensure_tint_tool) || return 0
-  tmp=$(mktemp -d)
-  if make_icns "$claude_app" "$color" "$tmp/icon.icns" "$provider"; then
-    "$tool" seticon "$tmp/icon.icns" "$clone" 2>/dev/null || true
-  fi
+#
+# A clone is never changed once it's there. macOS App Management (Privacy &
+# Security) stops an app without that permission from modifying another
+# app's bundle once that app has been launched: setting a launched clone's
+# icon is refused, and so is clearing its Finder flag, and a refused setIcon
+# can leave the custom-icon flag with no Icon file, which the Dock draws as
+# a blue folder. Lanes is ad-hoc signed, so a grant wouldn't survive an
+# update. A copy that was never launched can be changed, and the launched
+# bundle can still be moved and deleted. So every change (a new version, a
+# new color, a redrawn icon) is a fresh APFS copy, iconed beside the clone
+# and swapped in, and only while the clone isn't running.
+
+# Sets the profile icon on a bundle that was never launched. Checked after
+# it's set and retried once. On failure the bundle is left with no
+# custom-icon flag rather than a flag without its file; REPLY says why.
+icon_bundle() {
+  local claude_app="$1" bundle="$2" color="$3" provider="${4:-claude}" tool tmp try
+  REPLY=""
+  tmp=$(mktemp -d) || { REPLY="no temporary folder"; return 1 }
+  for try in 1 2; do
+    if ! tool=$(ensure_tint_tool); then
+      REPLY="the icon helper isn't available"
+    elif ! make_icns "$claude_app" "$color" "$tmp/icon.icns" "$provider"; then
+      REPLY="no icon to draw it from"
+    elif ! "$tool" seticon "$tmp/icon.icns" "$bundle" 2>/dev/null; then
+      REPLY="the helper couldn't set it"
+    elif ! has_custom_icon "$bundle"; then
+      REPLY="its Icon file is missing after setting it"
+    else
+      rm -rf "$tmp"
+      return 0
+    fi
+  done
   rm -rf "$tmp"
+  has_custom_icon "$bundle" || clear_custom_icon_flag "$bundle"
+  return 1
 }
 
-# Brings the profile's Claude.app clone into a good state WITHOUT ever
-# downgrading it. A profile self-updates via Squirrel into this very clone, so
-# the clone may legitimately be AHEAD of /Applications; re-cloning from the
+# The custom-icon bit of a bundle's Finder flags (byte 8 of FinderInfo).
+custom_icon_flagged() {
+  local hex
+  hex=$(xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d ' \n') || return 1
+  (( ${#hex} == 64 && (16#${hex[17,18]} & 4) ))
+}
+
+clear_custom_icon_flag() {
+  local hex byte
+  custom_icon_flagged "$1" || return 0
+  hex=$(xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d ' \n')
+  byte=$(printf %02X $(( 16#${hex[17,18]} & ~4 & 255 )))
+  hex="${hex[1,16]}$byte${hex[19,64]}"
+  if [[ "$hex" == 0## ]]; then
+    xattr -d com.apple.FinderInfo "$1" 2>/dev/null || true
+  else
+    xattr -wx com.apple.FinderInfo "$hex" "$1" 2>/dev/null || true
+  fi
+}
+
+# Beside each clone, what its icon was drawn with: "<ICON_VERSION> <color>".
+# A clone whose stamp is older (or missing: drawn by a Lanes before 1.0, or a
+# failed icon) gets a fresh, re-iconed copy on its next launch.
+icon_stamp() { print -- "${1:h}/.${1:t}.icon" }
+
+clone_icon_current() {
+  local clone="$1" color="$2"
+  has_custom_icon "$clone" && [[ "$(cat "$(icon_stamp "$clone")" 2>/dev/null)" == "$ICON_VERSION $color" ]]
+}
+
+# Any process running from the clone, with its profile or without (a stray).
+# The path goes in through the environment: a grep for it would find itself.
+clone_running() {
+  ps -axo command= 2>/dev/null |
+    LANES_CLONE_EXE="$1/Contents/MacOS/" awk 'index($0, ENVIRON["LANES_CLONE_EXE"]) { found = 1 } END { exit !found }'
+}
+
+# Brings the profile's app clone into a good state WITHOUT ever downgrading
+# it. A Claude profile self-updates via Squirrel into this very clone, so the
+# clone may legitimately be AHEAD of the installed app; re-cloning from the
 # older original would revert that update and trap the app in a re-download
-# loop. Rules:
-#   - clone missing              -> clone
-#   - clone older than original  -> re-clone (move it forward)
-#   - clone == original but the
-#     self-update wiped its icon  -> re-clone (reclaim APFS sharing + recolor)
-#   - clone ahead of original     -> leave the newer bundle, just restore icon
+# loop. A new bundle comes from:
+#   - the installed app: no clone yet, the clone is older, or it's the same
+#     version and needs a new icon (which also reclaims APFS sharing)
+#   - the clone itself: it's ahead and needs a new icon
+# Nothing to do when the clone is current and its icon is the profile's.
+# Several launches can get here at once: one at a time per clone, and each
+# decides again once it has the lock.
 ensure_clone() {
   local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}"
-  local ov cv reclone=0
-  ov=$(app_version "$claude_app")
-  cv=$(app_version "$clone")
-
-  if [[ ! -d "$clone" ]]; then
-    reclone=1
-  elif [[ "$ov" != "?" && "$cv" != "?" ]] && version_lt "$cv" "$ov"; then
-    reclone=1
-  elif [[ "$cv" == "$ov" && ( "$color" != "orange" || "$provider" != "claude" ) ]] && ! has_custom_icon "$clone"; then
-    reclone=1
-  fi
-
+  [[ -d "$clone" ]] && clone_icon_current "$clone" "$color" &&
+    ! clone_older "$claude_app" "$clone" && return 0
   # Claude's updater can replace the clone in place as root (seen on
-  # 2.26454.2), leaving a bundle we can neither refresh nor re-icon; the rm
-  # would fail file by file and the launch would die silently.
-  if [[ -d "$clone" ]] && { (( reclone )) || { [[ "$color" != "orange" || "$provider" != "claude" ]] && ! has_custom_icon "$clone" } }; then
+  # 2.26454.2), leaving a bundle we can neither copy over nor delete.
+  if [[ -d "$clone" ]]; then
     [[ -z "$(find "$clone" ! -user "$USER" -print -quit 2>/dev/null)" ]] ||
       err "Profile app clone is not owned by you ($(provider_value "$provider" name)'s updater ran as root). Fix: sudo rm -rf '$clone'"
   fi
+  mkdir -p "${clone:h}"
+  with_lock "$(icon_stamp "$clone").lock" refresh_clone "$@"
+}
 
-  if (( reclone )); then
-    info "Refreshing profile app clone (APFS copy-on-write)…"
-    rm -rf "$clone"
-    mkdir -p "${clone:h}"
-    /bin/cp -Rc "$claude_app" "$clone" 2>/dev/null || /bin/cp -R "$claude_app" "$clone"
-    apply_clone_icon "$claude_app" "$clone" "$color" "$provider"
-  elif [[ "$color" != "orange" || "$provider" != "claude" ]] && ! has_custom_icon "$clone"; then
-    # Clone is at/ahead of /Applications (self-updated) — keep the newer bundle
-    # intact and only restore the color the update dropped.
-    apply_clone_icon "$claude_app" "$clone" "$color" "$provider"
+# The clone is older than the installed app, or unreadable.
+clone_older() {
+  local ov cv
+  ov=$(app_version "$1") cv=$(app_version "$2")
+  [[ "$cv" == "?" ]] && return 0
+  [[ "$ov" != "?" ]] && version_lt "$cv" "$ov"
+}
+
+# Under the clone's lock: see ensure_clone.
+refresh_clone() {
+  local claude_app="$1" clone="$2" color="$3" provider="${4:-claude}"
+  local src must=0 stamp new old name
+  stamp=$(icon_stamp "$clone")
+  name="${${clone:t}%.app}"
+  if [[ ! -d "$clone" ]] || clone_older "$claude_app" "$clone"; then
+    src="$claude_app" must=1
+  elif clone_icon_current "$clone" "$color"; then
+    return 0
+  elif [[ "$(app_version "$clone")" == "$(app_version "$claude_app")" ]]; then
+    src="$claude_app"
+  else
+    src="$clone"
   fi
+  # Never swap a bundle out from under a running app. A stray (started
+  # without its profile) is re-homed first; the next launch does it.
+  if [[ -d "$clone" ]] && clone_running "$clone"; then
+    return 0
+  fi
+  new="${clone:h}/.$name.new-$$.app"
+  old="${clone:h}/.$name.old-$$.app"
+  rm -rf "$new" "$old"
+  [[ "$src" == "$claude_app" ]] && info "Refreshing profile app clone (APFS copy-on-write)…"
+  if ! { /bin/cp -Rc "$src" "$new" 2>/dev/null || /bin/cp -R "$src" "$new" 2>/dev/null }; then
+    rm -rf "$new"
+    warn "Couldn't copy $(provider_value "$provider" name) for $name."
+    return 0
+  fi
+  if icon_bundle "$claude_app" "$new" "$color" "$provider"; then
+    swap_bundle "$new" "$clone" "$old" || return 0
+    print -- "$ICON_VERSION $color" > "$stamp"
+    return 0
+  fi
+  local why="$REPLY"
+  if (( ! must )) && has_custom_icon "$clone"; then
+    # The clone it would replace still has an icon, if an older one.
+    rm -rf "$new"
+    warn "Couldn't redraw the icon of $name: $why. It keeps its current icon until its next launch tries again."
+    return 0
+  fi
+  swap_bundle "$new" "$clone" "$old" || return 0
+  rm -f "$stamp"
+  warn "Couldn't color the icon of $name: $why. It shows the plain $(provider_value "$provider" name) icon until its next launch tries again."
+}
+
+# Puts bundle $1 at $2, moving what's there to $3 and then deleting it. On a
+# failure, the clone that was there stays.
+swap_bundle() {
+  local new="$1" clone="$2" old="$3"
+  if [[ -e "$clone" ]] && ! mv "$clone" "$old" 2>/dev/null; then
+    rm -rf "$new"
+    warn "Couldn't replace ${clone:t}; it stays as it is."
+    return 1
+  fi
+  if ! mv "$new" "$clone" 2>/dev/null; then
+    [[ -e "$old" ]] && mv "$old" "$clone" 2>/dev/null
+    rm -rf "$new"
+    warn "Couldn't replace ${clone:t}; it stays as it is."
+    return 1
+  fi
+  rm -rf "$old" 2>/dev/null || true
+  return 0
 }
 
 color_of_profile() {
-  # Reads <dataDir>/.lanes-color; empty/missing means orange (untinted).
+  # Reads <dataDir>/.lanes-color; empty/missing means orange (Coral).
   local f="$1/.lanes-color"
   [[ -f "$f" ]] && print -- "$(head -1 "$f" | tr -d '[:space:]')" || print -- "orange"
 }
 
 # Compile an AppleScript source file into a .app with our bundle id and the
-# app's icon in the profile color (default: orange, Claude's own), replacing
+# app's icon in the profile color (default: orange, i.e. Coral), replacing
 # any existing bundle. --stay-open builds a stay-open applet (persistent
 # Dock tile).
 compile_launcher() {
@@ -724,14 +1029,18 @@ rebuild_chooser_unless_nested() {
 # Dock tile wears the profile color and owns the window) or focuses the
 # already-running instance, then the applet exits. stderr stays attached so
 # a failed launch surfaces as an alert instead of dying silently.
+# $1 is the profile's folder: its bundle id is the folder's (unique, and
+# kept across renames), its command names it with its app ("chatgpt:work").
 build_launcher() {
-  local slug="$1" display="$2" color="$3" claude_app="$4" provider="${5:-claude}" tmp app_path
-  app_path=$(launcher_of_profile "$display")
+  local data_dir="$1" color="$2" claude_app="$3" provider="${4:-claude}" tmp app_path slug ref
+  app_path=$(launcher_of_profile "$data_dir")
+  slug=$(slugify "${data_dir:t}")
+  ref="$provider:$(slugify "$(display_of_profile "$data_dir")")"
   tmp=$(mktemp -d)
   cat > "$tmp/launcher.applescript" <<EOF
 on run
 	try
-		do shell script "/bin/zsh " & quoted form of (POSIX path of (path to me) & "Contents/Resources/lanes") & " launch " & quoted form of "$slug" & " > /dev/null"
+		do shell script "/bin/zsh " & quoted form of (POSIX path of (path to me) & "Contents/Resources/lanes") & " launch " & quoted form of "$ref" & " > /dev/null"
 	on error msg
 		display alert "Could not launch ${${app_path:t}%.app}" message msg as critical
 	end try
@@ -755,6 +1064,16 @@ bundle_script() {
   xattr -d com.apple.quarantine "$dst" 2>/dev/null || true
 }
 
+# Rebuilds the launcher of the profile in folder $1, in its color.
+rebuild_launcher() {
+  local provider app
+  provider=$(provider_of_profile "$1")
+  provider_known "$provider" || { warn "'$(profile_label "$1")' runs '$provider', which this version of Lanes can't set up."; return 0 }
+  app=$(find_provider_app "$provider")
+  build_launcher "$1" "$(color_of_profile "$1")" "$app" "$provider"
+  ok "Launcher rebuilt: $(launcher_of_profile "$1")"
+}
+
 # Every installed piece carries a copy of (or runs) this script: the manager
 # app, each profile launcher, the watchdog process and the helper. Installing
 # the manager brings all of them to this version so an update never leaves
@@ -767,13 +1086,12 @@ bundle_script() {
 # cmd_setup not to record this run as done, and LAUNCHER_APPS_MISSING which
 # apps it waits for.
 sync_install() {
-  local d display provider app
+  local d provider app
   typeset -g LAUNCHERS_SKIPPED=0
   typeset -gA launcher_app=()
   typeset -ga LAUNCHER_APPS_MISSING=()
   for d in "$PROFILES_DIR"/*(N/); do
-    display="${d:t}"
-    [[ -d "$(launcher_of_profile "$display")" ]] || continue
+    [[ -d "$(launcher_of_profile "$d")" ]] || continue
     provider=$(named_provider_of_profile "$d")
     # Each app is looked up once, and only when a launcher needs it. One
     # that's missing (not installed yet, or uninstalled) leaves its
@@ -788,7 +1106,7 @@ sync_install() {
     fi
     app="${launcher_app[$provider]}"
     [[ -n "$app" ]] || continue
-    build_launcher "$(slugify "$display")" "$display" "$(color_of_profile "$d")" "$app" "$provider"
+    build_launcher "$d" "$(color_of_profile "$d")" "$app" "$provider"
   done
   install_watchdog --quiet --restart
   # Pre-bundle helper binary: a TCC-denied anonymous "tinticon".
@@ -797,20 +1115,6 @@ sync_install() {
 }
 
 # ---- commands ---------------------------------------------------------------
-
-# The command that (re)creates a profile's launcher, for hints. A "Default"
-# profile made before lanes add refused that name can't be re-added as is: it
-# has to be renamed first, and lanes add then picks up its data folder.
-# $3: the profile's app, when it isn't Claude.
-add_hint() {
-  local raw="$1" display="$2" p="${3:-claude}" flag=""
-  [[ "$p" == claude ]] || flag=" --provider $p"
-  if [[ "$display" == "Default" ]]; then
-    print -r -- "mv \"$PROFILES_DIR/Default\" \"$PROFILES_DIR/<New Name>\" && lanes add$flag \"<new name>\""
-  else
-    print -r -- "lanes add$flag -- ${(q-)raw}"
-  fi
-}
 
 cmd_add() {
   local usage="Usage: lanes add [--color <color>] [--provider claude|chatgpt] [--] <name>   (e.g. lanes add personal --color blue)"
@@ -822,7 +1126,7 @@ cmd_add() {
   while (( $# )); do
     case "$1" in
       --)         shift; words+=("$@"); break ;;
-      --color)    [[ -n "${2:-}" ]] || err "--color needs a value. Available: ${(k)HUES}"
+      --color)    [[ -n "${2:-}" ]] || err "--color needs a value. Available: ${COLORS[*]}"
                   color="$2"; shift 2 ;;
       --provider) [[ -n "${2:-}" ]] || err "--provider needs a value. Available: ${PROVIDERS}"
                   want="$2"; shift 2 ;;
@@ -832,41 +1136,60 @@ cmd_add() {
   done
   local raw="${(j: :)words}"
   [[ -n "$raw" ]] || err "$usage"
-  local slug display data_dir app_path claude_app provider
-  slug=$(slugify "$raw")
-  [[ -n "$slug" ]] || err "Name must contain at least one letter or digit."
-  display=$(displayify "$slug")
+  local display data_dir="" app_path claude_app provider d
+  parse_profile_arg "$raw" "$want"
+  display="$REPLY" want="$REPLY_PROVIDER"
+  [[ -n "$display" ]] || err "Name must contain at least one letter or digit."
   # Same rule as the app's Add sheet: "Default" is the main install everywhere
   # (the app, usage.tsv, lanes launch --best), so a profile can't take it.
   [[ "$display" != "Default" ]] || err "\"Default\" is your main Claude or ChatGPT install. Pick another name."
-  data_dir="$PROFILES_DIR/$display"
-  # A profile keeps the app it was made for: its data folder is that app's.
-  provider=$(provider_of_profile "$data_dir")
+  # A name is unique within one app: the same name on another app is
+  # another profile. Without --provider that's Claude, unless the name is
+  # only on another app, which it doesn't guess about.
   if [[ -n "$want" ]]; then
     provider_known "$want" || err "Unknown provider '$want'. Available: ${PROVIDERS}"
-    [[ ! -d "$data_dir" || "$want" == "$provider" ]] ||
-      err "Profile '$display' runs $(provider_value "$(named_provider_of_profile "$data_dir")" name); a profile's app can't change. Pick another name."
     provider="$want"
+  else
+    provider=claude
+    local -a same=("${(@f)$(profiles_named "$display")}")
+    same=(${same:#})
+    if (( $#same )) && [[ -z "$(profiles_named "$display" claude)" ]]; then
+      local other
+      other=$(provider_of_profile "${same[1]}")
+      provider_known "$other" ||
+        err "Profile '$display' runs '$other', which this version of Lanes can't set up. Update Lanes: lanes update"
+      print -u2 -- "✗ '$display' is a $(provider_name "$other") profile. Say which you mean:"
+      print -u2 -- "    lanes add $(slugify "$display") --provider $other    (update that $(provider_name "$other") profile)"
+      print -u2 -- "    lanes add $(slugify "$display") --provider claude    (a new Claude profile, also called '$display')"
+      exit 1
+    fi
   fi
-  provider_known "$provider" ||
-    err "Profile '$display' runs '$provider', which this version of Lanes can't set up. Update Lanes: lanes update"
+  data_dir=$(profiles_named "$display" "$provider")
+  data_dir="${data_dir%%$'\n'*}"
   claude_app=$(find_provider_app "$provider")
 
-  # An existing data folder means this is a rebuild, not a new profile. It
-  # doesn't prove sign-in ever finished; good enough to skip the login hint.
+  # An existing profile of that name and app means this is a rebuild, not a
+  # new profile. It doesn't prove sign-in ever finished; good enough to skip
+  # the login hint.
   local existed=0
-  [[ -d "$data_dir" ]] && existed=1
-  mkdir -p "$data_dir"
+  if [[ -n "$data_dir" ]]; then
+    existed=1
+  else
+    data_dir=$(new_profile_dir "$display" "$provider")
+    mkdir -p "$data_dir"
+    set_display_of_profile "$data_dir" "$display"
+  fi
 
   # Recreating a launcher for an existing profile keeps its color unless a
   # new one is given explicitly.
   [[ -z "$color" ]] && color=$(color_of_profile "$data_dir")
-  [[ -n "${HUES[$color]+x}" ]] || err "Unknown color '$color'. Available: ${(k)HUES}"
+  local given="$color"
+  color=$(color_name "$color") || err "Unknown color '$given'. Available: ${COLORS[*]}"
   print -- "$color" > "$data_dir/.lanes-color"
   [[ "$provider" == claude ]] || print -- "$provider" > "$data_dir/.lanes-provider"
-  app_path=$(launcher_of_profile "$display")
+  app_path=$(launcher_of_profile "$data_dir")
 
-  build_launcher "$slug" "$display" "$color" "$claude_app" "$provider"
+  build_launcher "$data_dir" "$color" "$claude_app" "$provider"
 
   if (( existed )); then
     ok "Profile '$display' updated (color: $color)."
@@ -940,7 +1263,7 @@ on run
 end run
 
 on profileNames(appSupport)
-	set raw to do shell script "ls -d " & quoted form of (appSupport & "Lanes/profiles/") & "*/ 2>/dev/null | sed 's|/$||; s|.*/||' ; true"
+	set raw to do shell script lanesCommand() & " list --refs 2>/dev/null; true"
 	if raw is "" then return {}
 	return paragraphs of raw
 end profileNames
@@ -1004,12 +1327,8 @@ EOF
 launch_profile() {
   local raw="$1"
   local display data_dir color clone claude_app pid tool provider
-  display=$(displayify "$(slugify "$raw")")
-  data_dir="$PROFILES_DIR/$display"
-  [[ -d "$data_dir" ]] || {
-    [[ "$display" != "Default" ]] || err "\"Default\" is your main Claude, not a profile. Open Claude itself."
-    err "Profile '$display' not found. Create it with: $(add_hint "$raw" "$display")"
-  }
+  data_dir=$(resolve_profile "$raw" "${2:-}" launch)
+  display=$(profile_label "$data_dir")
   # A profile for an app this Lanes doesn't know (written by a newer one)
   # is never started as Claude: its data folder isn't Claude's.
   provider=$(provider_of_profile "$data_dir")
@@ -1017,7 +1336,7 @@ launch_profile() {
     err "Profile '$display' runs '$provider', which this version of Lanes can't launch. Update Lanes: lanes update"
   color=$(color_of_profile "$data_dir")
   claude_app=$(find_provider_app "$provider")
-  clone=$(clone_of_profile "$display")
+  clone=$(clone_of_profile "$data_dir")
 
   pid=$(instance_pid "$data_dir")
   if [[ -n "$pid" ]]; then
@@ -1026,7 +1345,9 @@ launch_profile() {
     # with no --user-data-dir and no CLAUDE_CONFIG_DIR, i.e. on the DEFAULT
     # identity — the exact cross-profile leak this tool exists to prevent.
     # If focus fails the instance is still up and isolated; the user clicks
-    # its Dock tile. We refuse to launch anything unisolated.
+    # its Dock tile. We refuse to launch anything unisolated. A running
+    # clone is never changed (see ensure_clone): a new icon waits for its
+    # next launch.
     if tool=$(ensure_tint_tool) && "$tool" focus "$pid" 2>/dev/null; then
       return 0
     fi
@@ -1042,31 +1363,38 @@ cmd_launch() {
   # The single launch path used by the Spotlight launchers, the GUI, and the
   # chooser. Re-homes any stray clone first so a post-update relaunch can't
   # keep serving the default account under a profile's name.
-  local raw="${1:-}" provider=claude
-  local usage="Usage: lanes launch <name> | lanes launch --best [--provider <provider>]"
-  [[ -n "$raw" ]] || err "$usage"
-  if [[ "$raw" == "--best" ]]; then
-    if (( $# > 1 )); then
-      [[ "$2" == "--provider" && $# -eq 3 ]] || err "$usage"
-      provider="$3"
-      provider_known "$provider" || err "Unknown provider '$provider'. Available: ${PROVIDERS}"
-    fi
-  elif (( $# > 1 )); then
+  local usage="Usage: lanes launch <name> [--provider <provider>] | lanes launch --best [--provider <provider>]"
+  local raw="" provider=""
+  local -a names=()
+  while (( $# )); do
+    case "$1" in
+      --provider)
+        provider="${2:-}"
+        provider_known "$provider" || err "Unknown provider '$provider'. Available: ${PROVIDERS}"
+        shift 2 ;;
+      --best) raw=--best; shift ;;
+      *) names+=("$1"); shift ;;
+    esac
+  done
+  if (( $#names > 1 )) || [[ "$raw" == --best && $#names -gt 0 ]]; then
     # Suggest quoting only when every argument looks like part of a name.
-    [[ -z "${(M)@:#-*}" ]] || err "$usage"
-    err "Too many arguments. Quote a name with spaces: lanes launch \"${(j: :)@}\""
+    [[ "$raw" != --best && -z "${(M)names:#-*}" ]] || err "$usage"
+    err "Too many arguments. Quote a name with spaces: lanes launch \"${(j: :)names}\""
   fi
+  [[ "$raw" == --best ]] || raw="${names[1]:-}"
+  [[ -n "$raw" && "$raw" != -* ]] || err "$usage"
   if [[ "$raw" == "--best" ]]; then
+    provider=${provider:-claude}
     raw=$(best_profile "$provider") ||
       err "No usage data to choose from. Open the Lanes app (menu bar) so it can load usage."
     info "Most free: $raw"
     if [[ "$raw" == "Default" ]]; then
-      open -a "$(find_claude_app)"
+      open -a "$(find_provider_app "$provider")"
       return 0
     fi
   fi
   adopt_strays
-  launch_profile "$raw"
+  launch_profile "$raw" "$provider"
 }
 
 # ---- Claude Code in the terminal ---------------------------------------------
@@ -1090,7 +1418,7 @@ find_claude_cli() {
 profile_of_config_dir() {
   local cfg="${1:-}"
   if [[ -n "$cfg" && "${cfg:A}" == "${PROFILES_DIR:A}"/*/"$(provider_value claude config_dir)" ]]; then
-    print -- "${${cfg:A}:h:t}"
+    display_of_profile "${${cfg:A}:h}"
   else
     print -- "Default"
   fi
@@ -1104,25 +1432,80 @@ cmd_claude() {
   cli=$(find_claude_cli) ||
     err "Claude Code isn't installed. Get it with: curl -fsSL https://claude.ai/install.sh | bash"
   if [[ "$raw" == "--best" ]]; then
-    display=$(best_profile) ||
+    raw=$(best_profile) ||
       err "No usage data to choose from. Open the Lanes app (menu bar) so it can load usage."
-  else
-    display=$(displayify "$(slugify "$raw")")
   fi
+  parse_profile_arg "$raw"
+  display="$REPLY"
   # Status goes to stderr so `lanes claude work -p "…" > out.txt` stays clean.
-  if [[ "$display" == "Default" && ! -d "$PROFILES_DIR/Default" ]]; then
+  if [[ "$display" == "Default" && -z "$REPLY_PROVIDER" && -z "$(profiles_named Default claude)" ]]; then
     print -u2 -- "ℹ Claude Code on Default (~/.claude)"
     exec env -u CLAUDE_CONFIG_DIR "$cli" "$@"
   fi
-  local data_dir="$PROFILES_DIR/$display" cfg
-  [[ -d "$data_dir" ]] || err "Profile '$display' not found. Create it with: lanes add $raw"
-  [[ "$(provider_of_profile "$data_dir")" == claude ]] ||
-    err "Profile '$display' runs $(provider_value "$(named_provider_of_profile "$data_dir")" name), not Claude: lanes claude runs Claude Code on Claude profiles only."
+  # A name is unique within one app: lanes claude means the Claude one.
+  local data_dir cfg
+  if [[ -n "$REPLY_PROVIDER" && "$REPLY_PROVIDER" != claude ]] ||
+     [[ -z "$(profiles_named "$display" claude)" && -n "$(profiles_named "$display")" ]]; then
+    data_dir=$(resolve_profile "$raw" "" claude)
+    err "Profile '$display' runs $(provider_name "$(provider_of_profile "$data_dir")"), not Claude: lanes claude runs Claude Code on Claude profiles only."
+  fi
+  data_dir=$(resolve_profile "$raw" claude claude)
   # Claude Code's config dir, the one the profile's Claude Desktop uses.
   cfg="$data_dir/$(provider_value claude config_dir)"
   mkdir -p "$cfg"
   print -u2 -- "ℹ Claude Code on $display"
   exec env "$(provider_value claude config_env)=$cfg" "$cli" "$@"
+}
+
+# The terminal Codex: PATH first, then where its installers put it, then the
+# copy ChatGPT.app carries inside it.
+find_codex_cli() {
+  local c app
+  c=$(whence -p codex 2>/dev/null) && { print -- "$c"; return 0 }
+  for c in "$HOME/.local/bin/codex" /opt/homebrew/bin/codex /usr/local/bin/codex; do
+    [[ -x "$c" ]] && { print -- "$c"; return 0 }
+  done
+  for app in "${(@f)$(provider_value chatgpt apps)}"; do
+    c="$app/Contents/Resources/codex-cli/bin/codex"
+    [[ -x "$c" ]] && { print -- "$c"; return 0 }
+  done
+  return 1
+}
+
+# `lanes codex <name>`: the Codex CLI on a ChatGPT profile's own Codex home
+# (CODEX_HOME), so it shares that profile's sign-in, settings and sessions,
+# and never the default ~/.codex. Mirrors `lanes claude`.
+cmd_codex() {
+  local raw="${1:-}" display cli
+  [[ -n "$raw" ]] || err "Usage: lanes codex <name> | --best [-- <codex args>]"
+  shift
+  [[ "${1:-}" == "--" ]] && shift
+  cli=$(find_codex_cli) ||
+    err "Codex isn't installed. Get it with: npm install -g @openai/codex (or install ChatGPT from $(provider_value chatgpt download))"
+  if [[ "$raw" == "--best" ]]; then
+    raw=$(best_profile chatgpt) ||
+      err "No ChatGPT usage data to choose from. Open the Lanes app (menu bar) so it can load usage."
+  fi
+  parse_profile_arg "$raw"
+  display="$REPLY"
+  # Status goes to stderr so `lanes codex work exec "…" > out.txt` stays clean.
+  if [[ "$display" == "Default" && -z "$REPLY_PROVIDER" && -z "$(profiles_named Default chatgpt)" ]]; then
+    print -u2 -- "ℹ Codex on Default (~/.codex)"
+    exec env -u CODEX_HOME "$cli" "$@"
+  fi
+  # A name is unique within one app: lanes codex means the ChatGPT one.
+  local data_dir home
+  if [[ -n "$REPLY_PROVIDER" && "$REPLY_PROVIDER" != chatgpt ]] ||
+     [[ -z "$(profiles_named "$display" chatgpt)" && -n "$(profiles_named "$display")" ]]; then
+    data_dir=$(resolve_profile "$raw" "" codex)
+    err "Profile '$display' runs $(provider_name "$(provider_of_profile "$data_dir")"), not ChatGPT: lanes codex runs Codex on ChatGPT profiles only (for Claude Code: lanes claude $(slugify "$display"))."
+  fi
+  data_dir=$(resolve_profile "$raw" chatgpt codex)
+  # The Codex home the profile's ChatGPT uses.
+  home="$data_dir/$(provider_value chatgpt config_dir)"
+  mkdir -p "$home"
+  print -u2 -- "ℹ Codex on $display"
+  exec env "$(provider_value chatgpt config_env)=$home" "$cli" "$@"
 }
 
 # The `lanes` to write into settings files: the app's own copy, which stays
@@ -1151,7 +1534,7 @@ cmd_statusline() {
       status|on|off) mode=$1 ;;
       --tsv) tsv=1 ;;
       -*) err "Unknown option: $1 (try: lanes statusline [status|on|off] [<name>…])" ;;
-      *) want+=("$(displayify "$(slugify "$1")")") ;;
+      *) parse_profile_arg "$1" claude; want+=("$REPLY") ;;
     esac
     shift
   done
@@ -1162,7 +1545,7 @@ cmd_statusline() {
   fi
   for d in "${(@f)$(profile_dirs)}"; do
     [[ -n "$d" ]] || continue
-    name=${d:t}
+    name=$(display_of_profile "$d")
     # Claude Code's status line: Claude profiles only.
     [[ "$(provider_of_profile "$d")" == claude ]] || continue
     (( ! $#want )) || (( ${want[(Ie)$name]} )) || continue
@@ -1440,7 +1823,8 @@ usage_statusline() {
   zmodload -F zsh/datetime b:strftime
   local want="${1:-}" rec reset line w1 w2
   local -a f
-  want=${want:+$(displayify "$(slugify "$want")")}
+  # Claude Code's: the Claude profile of that name.
+  if [[ -n "$want" ]]; then parse_profile_arg "$want"; want="$REPLY"; fi
   want=${want:-$(profile_of_config_dir "${CLAUDE_CONFIG_DIR:-}")}
   local o="" r="" d="" z=""
   if [[ -z "${NO_COLOR:-}" ]]; then
@@ -1458,7 +1842,8 @@ usage_statusline() {
   fi
   for rec in "${(@f)$(usage_records)}"; do
     f=("${(@ps:\t:)rec}")
-    [[ "${f[1]:-}" == "$want" ]] || continue
+    [[ "${(L)${f[1]:-}}" == "${(L)want}" ]] || continue
+    [[ "${f[13]:-claude}" == claude ]] || [[ -z "$(usage_records | awk -F'\t' -v n="$want" 'tolower($1) == tolower(n) && ($13 == "" || $13 == "claude")')" ]] || continue
     if [[ -n "${f[8]:-}" || -z "${f[4]:-}" ]]; then
       print -r -- "$want · ${d}usage unavailable$z"
       return 0
@@ -1494,8 +1879,14 @@ cmd_usage() {
     return 0
   fi
   zmodload -F zsh/datetime b:strftime
-  local rec mark five week m label rest w1 w2 mixed=0
+  local rec mark five week m label rest w1 w2 mixed=0 who
   local -a f notes
+  # A name on two apps reads "Work · ChatGPT"; Claude's rows don't say.
+  typeset -A apps_of
+  for rec in "${(@f)$(usage_records)}"; do
+    f=("${(@ps:\t:)rec}")
+    [[ -n "${f[1]:-}" ]] && apps_of[${(L)f[1]}]+="${f[13]:-claude} "
+  done
   # Every profile on Claude's two windows: the 5H and WEEK columns. Any
   # other window: each value carries its own window's tag ("30d 40%").
   for rec in "${(@f)$(usage_records)}"; do
@@ -1510,6 +1901,9 @@ cmd_usage() {
   for rec in "${(@f)$(usage_records)}"; do
     [[ -n "$rec" ]] || continue
     f=("${(@ps:\t:)rec}")
+    who="${f[1]}"
+    (( ${#${(u)${(z)apps_of[${(L)who}]}}} > 1 )) && who+=" · $(provider_name "${f[13]:-claude}")"
+    f[1]="$who"
     [[ "${f[3]:-}" == 1 ]] && mark="●" || mark=" "
     if [[ -n "${f[8]:-}" ]]; then
       printf "%s %-14s %s\n" "$mark" "${f[1]}" "${f[8]}"
@@ -1556,12 +1950,13 @@ cmd_usage() {
 # holds 30 days, one reading every ten minutes; JSON parsing goes through
 # JavaScript for Automation, which every Mac has.
 cmd_history() {
-  local profile="" days=30 fmt=csv
+  local profile="" days=30 fmt=csv want=""
   while (( $# )); do
     case "$1" in
       --days) [[ "${2:-}" == <1-> ]] || err "--days takes a number of days"; days=$2; shift 2 ;;
       --json) fmt=json; shift ;;
       --csv)  fmt=csv; shift ;;
+      --provider) provider_known "${2:-}" || err "Unknown provider '${2:-}'. Available: ${PROVIDERS}"; want=$2; shift 2 ;;
       -*)     err "Unknown option: $1 (try: lanes history [<name>] [--days N] [--json])" ;;
       *)      profile=$1; shift ;;
     esac
@@ -1569,17 +1964,35 @@ cmd_history() {
   local file="$DATA_DIR/usage-history.json"
   [[ -f "$file" ]] ||
     err "No usage history yet. Open the Lanes app (menu bar): it records a reading every ten minutes."
+  # The file goes by profile folder; the output by name ("Work · ChatGPT"
+  # when the name is on two apps). A name that's no profile now is looked
+  # up in the file as it is.
+  local key="" d
+  local -a labels
+  for d in "$PROFILES_DIR"/*(N/); do labels+=("${d:t}" "$(profile_label "$d")"); done
+  if [[ -n "$profile" ]]; then
+    parse_profile_arg "$profile" "$want"
+    if [[ -n "$(profiles_named "$REPLY" "$REPLY_PROVIDER")" ]]; then
+      d=$(resolve_profile "$profile" "$want" history)
+      key="${d:t}"
+    else
+      key="$profile"
+    fi
+  fi
   local out
-  out=$(osascript -l JavaScript - "$file" "$profile" "$days" "$fmt" <<'JS'
+  out=$(osascript -l JavaScript - "$file" "$key" "$days" "$fmt" "${labels[@]}" <<'JS'
 ObjC.import('Foundation')
 function run(argv) {
-  const [path, want, days, fmt] = argv
+  const [path, want, days, fmt, ...pairs] = argv
+  const label = {}
+  for (let i = 0; i + 1 < pairs.length; i += 2) label[pairs[i]] = pairs[i + 1]
   const text = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null).js
   const all = JSON.parse(text)
-  let names = Object.keys(all).sort()
+  const shown = k => label[k] ?? k
+  let names = Object.keys(all).sort((a, b) => shown(a).localeCompare(shown(b)))
   if (want) {
-    names = names.filter(n => n.toLowerCase() === want.toLowerCase())
-    if (!names.length) return `ERR:No history for '${want}'. Profiles with history: ${Object.keys(all).sort().join(', ')}`
+    names = names.includes(want) ? [want] : names.filter(n => n.toLowerCase() === want.toLowerCase())
+    if (!names.length) return `ERR:No history for '${want}'. Profiles with history: ${Object.keys(all).map(shown).sort().join(', ')}`
   }
   const since = Date.now() / 1000 - Number(days) * 86400
   const iso = t => new Date(t * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')
@@ -1592,7 +2005,7 @@ function run(argv) {
     : w >= 3600 && w % 3600 === 0 ? `${w / 3600}h` : `${Math.max(1, Math.floor(w / 60))}m`)
   const rows = {}
   for (const n of names) {
-    rows[n] = picked[n].map(s => mixed
+    rows[shown(n)] = picked[n].map(s => mixed
       ? { time: iso(s.t), limit1: s.h ?? null, window1: s.h == null ? null : tag(s.hw ?? 18000),
           limit2: s.w ?? null, window2: s.w == null ? null : tag(s.ww ?? 604800) }
       : { time: iso(s.t), fiveHour: s.h ?? null, weekly: s.w ?? null })
@@ -1601,7 +2014,7 @@ function run(argv) {
   const csv = v => (v === null ? '' : String(v))
   const q = n => (/[",\n]/.test(n) ? `"${n.replace(/"/g, '""')}"` : n)
   const out = [mixed ? 'profile,time,limit1,window1,limit2,window2' : 'profile,time,five_hour,weekly']
-  for (const n of names) for (const r of rows[n]) {
+  for (const n of names.map(shown)) for (const r of rows[n]) {
     out.push((mixed ? [q(n), r.time, csv(r.limit1), csv(r.window1), csv(r.limit2), csv(r.window2)]
       : [q(n), r.time, csv(r.fiveHour), csv(r.weekly)]).join(','))
   }
@@ -1709,18 +2122,33 @@ cmd_watchdog() {
   esac
 }
 
+# Takes --provider <id> anywhere in "$@" for the commands that name one
+# profile: sets REPLY_WANT and leaves the rest in the array ARGS.
+take_provider_flag() {
+  REPLY_WANT="" ARGS=()
+  while (( $# )); do
+    if [[ "$1" == --provider ]]; then
+      provider_known "${2:-}" || err "Unknown provider '${2:-}'. Available: ${PROVIDERS}"
+      REPLY_WANT="$2"; shift 2
+    else
+      ARGS+=("$1"); shift
+    fi
+  done
+}
+
 cmd_color() {
+  local -a ARGS; take_provider_flag "$@"
   # The color is the last word and the name is everything before it, so
   # lanes color client acme blue works like lanes color "client acme" blue.
   local raw="" color=""
-  (( $# >= 2 )) && { raw="${(j: :)@[1,-2]}"; color="${@[-1]}" }
-  [[ -n "$raw" && -n "$color" ]] || err "Usage: lanes color <name> <color>   Available: ${(k)HUES}"
-  [[ -n "${HUES[$color]+x}" ]] || err "Unknown color '$color'. Available: ${(k)HUES}"
+  (( $#ARGS >= 2 )) && { raw="${(j: :)ARGS[1,-2]}"; color="${ARGS[-1]}" }
+  [[ -n "$raw" && -n "$color" ]] || err "Usage: lanes color <name> <color> [--provider <provider>]   Available: ${COLORS[*]}"
+  local given="$color"
+  color=$(color_name "$color") || err "Unknown color '$given'. Available: ${COLORS[*]}"
   local display data_dir app_path claude_app
-  display=$(displayify "$(slugify "$raw")")
-  data_dir="$PROFILES_DIR/$display"
-  app_path=$(launcher_of_profile "$display")
-  [[ -d "$data_dir" ]] || err "Profile '$display' not found."
+  data_dir=$(resolve_profile "$raw" "$REPLY_WANT" color "$color")
+  display=$(profile_label "$data_dir")
+  app_path=$(launcher_of_profile "$data_dir")
   local provider
   provider=$(named_provider_of_profile "$data_dir")
   claude_app=$(find_provider_app "$provider")
@@ -1734,14 +2162,20 @@ cmd_color() {
     /usr/bin/touch "$app_path"
     ok "Launcher icon updated. (Finder/Dock may take a moment to refresh.)"
   else
-    info "No launcher found; create one with this color: $(add_hint "$raw" "$display" "$provider")"
+    info "No launcher found; create one with this color: $(add_hint "$data_dir")"
   fi
 
   local clone
-  clone=$(clone_of_profile "$display")
+  clone=$(clone_of_profile "$data_dir")
+  # A new bundle in the new color (see ensure_clone), or, while it runs, on
+  # its next launch.
   if [[ -d "$clone" ]]; then
-    apply_clone_icon "$claude_app" "$clone" "$color" "$provider"
-    ok "Profile app icon updated. (Takes effect on next launch if running.)"
+    if clone_running "$clone"; then
+      ok "Profile app icon changes the next time it starts. (It's running now.)"
+    else
+      ensure_clone "$claude_app" "$clone" "$color" "$provider"
+      ok "Profile app icon updated. (Finder/Dock may take a moment to refresh.)"
+    fi
   fi
 }
 
@@ -2126,41 +2560,46 @@ cmd_doctor() {
     row warn keychain "Claude's Keychain item is missing" "Open Claude Desktop and sign in once; it creates the item Lanes needs to read usage."
   fi
 
-  # Each profile: its launcher, its clone's version, its sign-in.
-  local tsvfile="$DATA_DIR/usage.tsv" d name v clone
-  typeset -A uerr
+  # Each profile: its launcher, its clone's version, its sign-in. Rows and
+  # fixes go by the profile's folder (the app's Profile.id), texts by its
+  # name ("Work · ChatGPT" when the name is on two apps).
+  local tsvfile="$DATA_DIR/usage.tsv" d id name v clone
+  typeset -A uerr ulabel
   local line
   if [[ -f "$tsvfile" ]]; then
     # Split by hand: read with IFS=tab would merge empty columns.
     while IFS= read -r line; do
       [[ "$line" == \#* || -z "$line" ]] && continue
       local -a col=("${(@ps:\t:)line}")
-      uerr[${col[1]}]="${col[8]:-}"
+      d=$(profiles_named "${col[1]}" "${col[13]:-claude}")
+      d="${d%%$'\n'*}"
+      if [[ -n "$d" ]]; then id="${d:t}" ulabel[$id]=$(profile_label "$d"); else id="${col[1]}" ulabel[$id]="${col[1]}"; fi
+      uerr[$id]="${col[8]:-}"
     done < "$tsvfile"
   fi
   for d in "$PROFILES_DIR"/*(N/); do
-    name="${d:t}"
-    if [[ -d "$(launcher_of_profile "$name")" ]]; then
-      row ok "launcher:$name" "$name: launcher in place"
+    id="${d:t}" name=$(profile_label "$d")
+    if [[ -d "$(launcher_of_profile "$d")" ]]; then
+      row ok "launcher:$id" "$name: launcher in place"
     else
-      row fail "launcher:$name" "$name: launcher missing" "Spotlight can't open this profile." "launcher:$name"
+      row fail "launcher:$id" "$name: launcher missing" "Spotlight can't open this profile." "launcher:$id"
     fi
     v=""
-    clone=$(clone_of_profile "$name")
+    clone=$(clone_of_profile "$d")
     [[ -f "$clone/Contents/Info.plist" ]] &&
       v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$clone/Contents/Info.plist" 2>/dev/null || true)
     p=$(named_provider_of_profile "$d") pname=$(provider_value "$p" name) pv="${installed_of[$p]:-}"
     if [[ -n "$v" && -n "$pv" ]] && version_lt "$v" "$pv"; then
-      row warn "clone:$name" "$name runs $pname $v" "$pname $pv is installed; $name catches up the next time it starts."
+      row warn "clone:$id" "$name runs $pname $v" "$pname $pv is installed; $name catches up the next time it starts."
     fi
   done
-  for name in "${(@ko)uerr}"; do
-    a="${uerr[$name]}"
+  for id in "${(@ko)uerr}"; do
+    a="${uerr[$id]}" name="${ulabel[$id]}"
     case "$a" in
       "") ;;
       "not signed in"|"session expired")
-        row warn "signin:$name" "$name: $a" "Open it and sign in to see its usage." "signin:$name" ;;
-      *) row warn "usage:$name" "$name: can't read usage" "$a" ;;
+        row warn "signin:$id" "$name: $a" "Open it and sign in to see its usage." "signin:$id" ;;
+      *) row warn "usage:$id" "$name: can't read usage" "$a" ;;
     esac
   done
 
@@ -2183,7 +2622,7 @@ cmd_doctor() {
       case "$f" in
         setup) [[ -n "$app" ]] && zsh "$app/Contents/Resources/lanes" setup && ok "Set up launchers for $app" ;;
         watchdog) install_watchdog ;;
-        launcher:*) cmd_add "${f#launcher:}" ;;
+        launcher:*) [[ -d "$PROFILES_DIR/${f#launcher:}" ]] && rebuild_launcher "$PROFILES_DIR/${f#launcher:}" ;;
       esac
     done
     # Report on the repaired state.
@@ -2211,37 +2650,87 @@ cmd_doctor() {
   (( fails == 0 ))
 }
 
+# One line per profile: name, app, data folder, launcher health. --refs:
+# only what to type for each ("Work", "chatgpt:Work"), for the chooser.
 cmd_list() {
-  local d found=0 app
+  local d found=0 app display p
   for d in "$PROFILES_DIR"/*(N/); do
     found=1
-    local display="${d:t}"
-    app=$(launcher_of_profile "$display")
+    if [[ "${1:-}" == --refs ]]; then profile_ref "$d"; continue; fi
+    display=$(display_of_profile "$d")
+    p=$(provider_of_profile "$d")
+    app=$(launcher_of_profile "$d")
     if [[ -d "$app" ]]; then
-      print -- "  $display\t$d\t(launcher ok)"
+      print -- "  $display\t$(provider_name "$p")\t$d\t(launcher ok)"
     else
-      print -- "  $display\t$d\t(launcher MISSING — run: lanes add $(slugify "$display"))"
+      print -- "  $display\t$(provider_name "$p")\t$d\t(launcher MISSING — run: $(add_hint "$d"))"
     fi
   done
-  (( found )) || info "No profiles yet. Create one with: lanes add <name>"
+  (( found )) || [[ "${1:-}" == --refs ]] || info "No profiles yet. Create one with: lanes add <name>"
+}
+
+# Renames a profile: its name, its launcher and its clone. Its folder stays
+# (see "names"), so its data, sign-ins and history come along untouched.
+cmd_rename() {
+  local -a ARGS; take_provider_flag "$@"
+  local raw="${ARGS[1]:-}" to="${ARGS[3]:-}"
+  [[ -n "$raw" && -n "${ARGS[2]:-}" && -z "$to" ]] || err "Usage: lanes rename <name> <new name> [--provider <provider>]"
+  local data_dir provider old new old_launcher old_clone new_launcher new_clone claude_app
+  data_dir=$(resolve_profile "$raw" "$REPLY_WANT" rename "$(slugify "${ARGS[2]}")")
+  provider=$(provider_of_profile "$data_dir")
+  provider_known "$provider" ||
+    err "Profile '$(display_of_profile "$data_dir")' runs '$provider', which this version of Lanes can't rename. Update Lanes: lanes update"
+  old=$(display_of_profile "$data_dir")
+  new=$(displayify "$(slugify "${ARGS[2]}")")
+  [[ -n "$new" ]] || err "Name must contain at least one letter or digit."
+  [[ "$new" != Default ]] || err "'Default' is your main install. Pick another name."
+  [[ "$new" != "$old" ]] || { info "'$old' is already called that."; return 0 }
+  local d
+  for d in "${(@f)$(profiles_named "$new" "$provider")}"; do
+    [[ -n "$d" && "$d" != "$data_dir" ]] &&
+      err "You already have a $(provider_name "$provider") profile called '$new'."
+  done
+  [[ -z "$(instance_pid "$data_dir")" ]] ||
+    err "'$old' is running. Quit it first: its app is renamed too."
+  old_launcher=$(launcher_of_profile "$data_dir")
+  old_clone=$(clone_of_profile "$data_dir")
+  set_display_of_profile "$data_dir" "$new"
+  new_launcher=$(launcher_of_profile "$data_dir")
+  new_clone=$(clone_of_profile "$data_dir")
+  if [[ -d "$old_clone" ]]; then
+    rm -rf "$new_clone"
+    mv "$old_clone" "$new_clone"
+    [[ -f "$(icon_stamp "$old_clone")" ]] && mv "$(icon_stamp "$old_clone")" "$(icon_stamp "$new_clone")"
+  fi
+  if [[ -d "$old_launcher" ]]; then
+    rm -rf "$old_launcher"
+    claude_app=$(find_provider_app "$provider")
+    build_launcher "$data_dir" "$(color_of_profile "$data_dir")" "$claude_app" "$provider"
+    ok "'$old' is now '$new'. Launcher: $new_launcher  (Spotlight: '${${new_launcher:t}%.app}')"
+  else
+    ok "'$old' is now '$new'."
+  fi
+  rebuild_chooser_unless_nested
 }
 
 cmd_remove() {
-  local raw="${1:-}" mode="${2:-}"
-  [[ -n "$raw" ]] || err "Usage: lanes remove <name> [--keep-data|--delete-data]"
+  local -a ARGS; take_provider_flag "$@"
+  local raw="${ARGS[1]:-}" mode="${ARGS[2]:-}"
+  local usage="Usage: lanes remove <name> [--keep-data|--delete-data] [--provider <provider>]"
+  [[ -n "$raw" ]] || err "$usage"
   # `lanes remove client acme` must not remove "Client"'s launcher.
-  [[ $# -le 2 && ( -z "$mode" || "$mode" == --keep-data || "$mode" == --delete-data ) ]] ||
-    err "Usage: lanes remove <name> [--keep-data|--delete-data]   (quote a name with spaces: \"client acme\")"
-  local display data_dir app_path
-  display=$(displayify "$(slugify "$raw")")
-  data_dir="$PROFILES_DIR/$display"
-  app_path=$(launcher_of_profile "$display")
+  [[ $#ARGS -le 2 && ( -z "$mode" || "$mode" == --keep-data || "$mode" == --delete-data ) ]] ||
+    err "$usage   (quote a name with spaces: \"client acme\")"
+  local data_dir app_path
+  data_dir=$(resolve_profile "$raw" "$REPLY_WANT" remove "$mode")
+  app_path=$(launcher_of_profile "$data_dir")
 
   [[ -d "$app_path" ]] && { rm -rf "$app_path"; ok "Deleted launcher $app_path" }
 
   local clone
-  clone=$(clone_of_profile "$display")
+  clone=$(clone_of_profile "$data_dir")
   [[ -d "$clone" ]] && { rm -rf "$clone"; ok "Deleted profile app clone" }
+  rm -f "$(icon_stamp "$clone")"
 
   if [[ -d "$data_dir" ]]; then
     case "$mode" in
@@ -2259,7 +2748,7 @@ cmd_remove() {
           rm -rf "$data_dir"
           ok "Deleted $data_dir"
         else
-          info "Data folder kept. Re-create the launcher later with: $(add_hint "$raw" "$display" "$(provider_of_profile "$data_dir")")"
+          info "Data folder kept. Re-create the launcher later with: $(add_hint "$data_dir")"
         fi
         ;;
     esac
@@ -2269,7 +2758,7 @@ cmd_remove() {
 
 cmd_help() {
   cat <<'EOF'
-lanes — every Claude account in its own lane
+lanes — every AI account in its own lane
 
 PROFILES
   lanes add <name> [--color <c>] [--provider chatgpt]
@@ -2284,11 +2773,19 @@ PROFILES
   lanes claude <name> [-- <args>]  Run Claude Code in this terminal on the Claude
                                    profile's own config (--best: the one with the
                                    most room)
-  lanes list                       Profiles and launcher health
-  lanes color <name> <c>           Recolor its Dock tile and launcher
-                                   (orange red yellow green teal blue purple pink)
+  lanes codex <name> [-- <args>]   Run Codex in this terminal on the ChatGPT
+                                   profile's own Codex home (--best: the one with
+                                   the most room)
+  lanes list                       Profiles, their apps and launcher health
+  lanes color <name> <c>           Recolor its Dock tile and launcher (coral amber
+                                   lime green teal azure violet pink red)
+  lanes rename <name> <new name>   Rename it, its launcher and its Dock app
   lanes remove <name>              Remove its launcher; asks before deleting data
                                    (--keep-data or --delete-data to skip asking)
+
+  A name is unique within one app, so "Work" can be on Claude and on ChatGPT.
+  Then say which: chatgpt:work, or --provider chatgpt (lanes claude and lanes
+  codex already know).
 
 USAGE
   lanes usage [--json]             5-hour and weekly usage with reset times,
@@ -2314,9 +2811,10 @@ MAINTENANCE
   lanes whats-new [<version>]      What changed in this version
   lanes version | help
 
-Profiles live in ~/Library/Application Support/Lanes/profiles/<Name>, each with
-its own Claude Code config in claude-config/ (a ChatGPT profile: its Codex home
-in codex-home/). Launchers live in ~/Applications.
+Profiles live in ~/Library/Application Support/Lanes/profiles/<Name> (a second
+app's "Work" in "Work (ChatGPT)"), each with its own Claude Code config in
+claude-config/ (a ChatGPT profile: its Codex home in codex-home/). Launchers
+live in ~/Applications.
 EOF
 }
 
@@ -2328,12 +2826,14 @@ case "${1:-help}" in
   add)     shift; cmd_add "$@" ;;
   launch)  shift; cmd_launch "$@" ;;
   claude)  shift; cmd_claude "$@" ;;
+  codex)   shift; cmd_codex "$@" ;;
   statusline) shift; cmd_statusline "$@" ;;
   whats-new) shift; cmd_whats_new "$@" ;;
   watch)   shift; cmd_watch "$@" ;;
   watchdog) shift; cmd_watchdog "$@" ;;
   color)   shift; cmd_color "$@" ;;
-  list)    cmd_list ;;
+  list)    shift; cmd_list "$@" ;;
+  rename)  shift; cmd_rename "$@" ;;
   usage)   shift; cmd_usage "$@" ;;
   history) shift; cmd_history "$@" ;;
   remove)  shift; cmd_remove "$@" ;;

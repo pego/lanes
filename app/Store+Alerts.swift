@@ -16,7 +16,9 @@ enum AlertAction {
 
     // "threshold|Personal": a threshold alert offering to open Personal.
     // Reset notifications name the profile that reset; alerts name the
-    // alternative, or nothing when there isn't one.
+    // alternative, or nothing when there isn't one. Profiles go by their
+    // label ("Work · ChatGPT" when the name is on two apps), which is what
+    // the button says.
     static func category(_ kind: Kind, _ profile: String?) -> String {
         kind.rawValue + "|" + (profile ?? "")
     }
@@ -60,19 +62,19 @@ extension ProfileStore {
     // " Most room: Personal (88% left)."
     private func alternativeText(_ b: Profile?) -> String {
         guard let b, let h = usage[b.id]?.primary?.used else { return "" }
-        return " Most room: \(b.name) (\(max(0, 100 - Int(h.rounded())))% left)."
+        return " Most room: \(label(b)) (\(max(0, 100 - Int(h.rounded())))% left)."
     }
 
     private func info(_ id: String, _ limit: String, reset: Date?, best: Profile?) -> [String: Any] {
         var i: [String: Any] = ["profile": id, "limit": limit]
         if let reset { i["reset"] = reset.timeIntervalSince1970 }
-        if let best { i["best"] = best.name }
+        if let best { i["best"] = best.id }
         return i
     }
 
     func registerAlertCategories() {
         guard live else { return }
-        Notifier.shared.registerCategories(AlertAction.categories(for: profiles.map(\.name)))
+        Notifier.shared.registerCategories(AlertAction.categories(for: profiles.map(label)))
     }
 
     // MARK: Muting and reminders
@@ -89,7 +91,7 @@ extension ProfileStore {
         let reset = (info["reset"] as? Double).map { Date(timeIntervalSince1970: $0) }
         switch action {
         case AlertAction.openBest:
-            if let name = info["best"] as? String, let p = profiles.first(where: { $0.name == name }) { launch(p) }
+            if let best = info["best"] as? String, let p = profiles.first(where: { $0.id == best }) { launch(p) }
         case AlertAction.open:
             if let id, let p = profiles.first(where: { $0.id == id }) { launch(p) }
         case AlertAction.mute:
@@ -139,9 +141,9 @@ extension ProfileStore {
             var body = "\(Int(v.rounded()))% of the \(l.noun) used."
             if let r = resetText(l.reset) { body += " Limit \(r)." }
             body += alternativeText(best)
-            Notifier.shared.post(title: "\(id): \(level == 2 ? "almost at" : "getting close to") the \(l.noun)",
+            Notifier.shared.post(title: "\(label(ofID: id)): \(level == 2 ? "almost at" : "getting close to") the \(l.noun)",
                                  body: body,
-                                 category: AlertAction.category(.threshold, best?.name),
+                                 category: AlertAction.category(.threshold, best.map(label)),
                                  info: info(id, l.tag, reset: l.reset, best: best))
         }
     }
@@ -166,10 +168,10 @@ extension ProfileStore {
                 : early >= 3600 ? "\(early / 3600)h \(early % 3600 / 60)m" : "\(early / 60) min"
             let best = alternative(to: id)
             Notifier.shared.post(
-                title: "\(id) is on pace to run out",
+                title: "\(label(ofID: id)) is on pace to run out",
                 body: "At this rate, the \(l.noun) is used up around \(clockText(out)), \(gap) before it resets."
                     + alternativeText(best),
-                category: AlertAction.category(.pace, best?.name),
+                category: AlertAction.category(.pace, best.map(label)),
                 info: info(id, l.tag, reset: reset, best: best))
         }
         // Forget windows that have long reset.
@@ -193,9 +195,9 @@ extension ProfileStore {
         let provider = busiest?.providerID ?? Providers.defaultID
         let best = alternative(to: id) ?? profiles.first { $0.id != id && $0.providerID == provider }
         let limit = busiest.flatMap { usage[$0.id]?.primary } ?? ClaudeLimit.fiveHour(nil, reset: nil)
-        Notifier.shared.post(title: "Test: \(id) is getting close to the \(limit.noun)",
+        Notifier.shared.post(title: "Test: \(label(ofID: id)) is getting close to the \(limit.noun)",
                              body: "This is what a Lanes alert looks like." + alternativeText(best),
-                             category: AlertAction.category(.threshold, best?.name),
+                             category: AlertAction.category(.threshold, best.map(label)),
                              info: info("", limit.tag, reset: nil, best: best))
     }
 
@@ -234,9 +236,10 @@ extension ProfileStore {
                 Notifier.shared.cancel([ident]); continue
             }
             keep.insert(ident)
-            Notifier.shared.schedule(ident, at: r, title: "\(id): \(l.noun) reset",
-                                     body: "\(id) has its full \(l.noun) again. You're good to go.",
-                                     category: AlertAction.category(.reset, id),
+            let name = label(ofID: id)
+            Notifier.shared.schedule(ident, at: r, title: "\(name): \(l.noun) reset",
+                                     body: "\(name) has its full \(l.noun) again. You're good to go.",
+                                     category: AlertAction.category(.reset, name),
                                      info: info(id, l.tag, reset: r, best: nil))
         }
         Notifier.shared.cancelPending { Self.staleResetAlerts($0, profile: id, keep: keep) }

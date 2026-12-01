@@ -1,6 +1,6 @@
 // Renders the README screenshots from sample data, in light and dark:
 // the window (one lane open), the menu bar panel, the new-profile sheet
-// and the menu bar glyph. Compiled with the app's sources by
+// and the menu bar glyph; and a few lanes' tiles in the Dock. Compiled with the app's sources by
 // scripts/snapshots.sh; never touches real profiles, usage or the network.
 
 import AppKit
@@ -34,14 +34,25 @@ enum Snapshots {
                                    size: nil, appearance: appearance)
                 write(framed(panel, radius: 14, trafficLights: false, dark: dark), to: "\(out)/menu-\(suffix).png")
 
-                let sheet = render(AddSheet(existing: store.profiles.map(\.name), routesLinks: true,
+                let sheet = render(AddSheet(existing: store.profiles, routesLinks: true,
                                             initialColor: "pink", initialName: "client acme") { _, _, _ in }
                                     .background(Color(nsColor: .windowBackgroundColor)),
                                    size: nil, appearance: appearance)
                 write(framed(sheet, radius: 12, trafficLights: false, dark: dark), to: "\(out)/new-profile-\(suffix).png")
 
                 write(menuBarStrip(store: store, dark: dark), to: "\(out)/menubar-\(suffix).png")
+
+                // The same, with two ChatGPT lanes next to the Claude ones,
+                // one of them a second "Work".
+                let both = bothStore()
+                let bothWindow = render(LanesWindow(store: both, expanded: "Work (ChatGPT)"),
+                                        size: CGSize(width: 860, height: 990), appearance: appearance)
+                write(framed(bothWindow, radius: 12, trafficLights: true, dark: dark), to: "\(out)/window-both-\(suffix).png")
+                let bothPanel = render(MenuPanel(store: both).background(panelBackground(dark)),
+                                       size: nil, appearance: appearance)
+                write(framed(bothPanel, radius: 14, trafficLights: false, dark: dark), to: "\(out)/menu-both-\(suffix).png")
             }
+            write(dockStrip(bothStore()), to: "\(out)/dock.png")
         }
     }
 
@@ -76,6 +87,31 @@ enum Snapshots {
             "Work": history(peak: 92, weekNow: 63, seed: 2),
             "Studio": history(peak: 30, weekNow: 12, seed: 3),
         ]
+        return s
+    }
+
+    // The sample store plus a ChatGPT Plus lane (5 hours and a week) and a
+    // Free one (30 days), for the images that show both apps. The Plus one
+    // is the same person's Work account in the other app: the same name and
+    // color, in its own folder (see "names" in bin/lanes).
+    @MainActor static func bothStore() -> ProfileStore {
+        let s = sampleStore()
+        let now = Date()
+        let dir = NSHomeDirectory() + "/Library/Application Support/Lanes/profiles/"
+        s.profiles += [
+            Profile(name: "Work", dataDir: dir + "Work (ChatGPT)", colorName: "blue", providerID: "chatgpt"),
+            Profile(name: "Side Project", dataDir: dir + "Side Project", colorName: "pink", providerID: "chatgpt"),
+        ]
+        s.running.insert("Work (ChatGPT)")
+        s.usage["Work (ChatGPT)"] = Usage(limits: [
+            UsageLimit(key: "primary", label: "5 hours", used: 18, reset: now + 2 * 3600 + 20 * 60, window: 18000),
+            UsageLimit(key: "secondary", label: "Week", used: 33, reset: now + 4 * 86400 + 3 * 3600, window: UsageLimit.week),
+        ])
+        s.usage["Side Project"] = Usage(limits: [
+            UsageLimit(key: "primary", label: "30 days", used: 40, reset: now + 10 * 86400, window: 30 * 86400),
+        ])
+        s.history["Work (ChatGPT)"] = history(peak: 45, weekNow: 33, seed: 4)
+            .map { UsageSample(t: $0.t, h: $0.h, w: $0.w, hWindow: 18000, wWindow: UsageLimit.week) }
         return s
     }
 
@@ -212,6 +248,34 @@ enum Snapshots {
                 g.draw(in: r)
             }
             x += g.size.width + gap
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return out
+    }
+
+    // A few lanes' tiles in the Dock: their apps' icons on plates in their
+    // colors, as the helper draws them, with the running dots.
+    @MainActor static func dockStrip(_ store: ProfileStore) -> NSBitmapImageRep {
+        let ids = ["Work", "Work (ChatGPT)", "Studio", "Side Project"]
+        let tiles = ids.compactMap { id in store.profiles.first { $0.id == id } }
+        let scale: CGFloat = 2, icon: CGFloat = 56, gap: CGFloat = 12, padX: CGFloat = 14
+        let width = padX * 2 + CGFloat(tiles.count) * icon + CGFloat(tiles.count - 1) * gap, height: CGFloat = 80
+        let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width * scale), pixelsHigh: Int(height * scale),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        out.size = CGSize(width: width, height: height)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: out)
+        NSColor(white: 0.5, alpha: 0.28).setFill()
+        NSBezierPath(roundedRect: CGRect(x: 0, y: 0, width: width, height: height), xRadius: 20, yRadius: 20).fill()
+        for (i, p) in tiles.enumerated() {
+            let x = padX + CGFloat(i) * (icon + gap)
+            tintedIcon(p.provider.icon, color: p.color, style: p.provider.iconStyle)
+                .draw(in: CGRect(x: x, y: 16, width: icon, height: icon))
+            if store.running.contains(p.id) {
+                NSColor(white: 0.15, alpha: 0.8).setFill()
+                NSBezierPath(ovalIn: CGRect(x: x + icon / 2 - 2, y: 5, width: 4, height: 4)).fill()
+            }
         }
         NSGraphicsContext.restoreGraphicsState()
         return out
