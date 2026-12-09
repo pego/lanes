@@ -40,7 +40,7 @@ def is_vendor(server):
     return any(m in blob for m in VENDOR_MARKERS)
 
 
-def secrets_note(server):
+def hidden_values_note(server):
     env = server.get("env") or {}
     headers = server.get("headers") or server.get("http_headers") or {}
     bits = []
@@ -123,7 +123,7 @@ def plan_chatgpt_to_claude(src, dst_path):
         elif not s["enabled"]:
             plan.append(("skip", f"MCP {n}", "disabled in the source"))
         elif s["type"] == "stdio":
-            note = secrets_note(s)
+            note = hidden_values_note(s)
             if s["env_vars"]:
                 note += f" · {len(s['env_vars'])} variable(s) read from the shell: must exist for the app too"
             plan.append(("translate", f"MCP {n} (stdio)",
@@ -132,7 +132,7 @@ def plan_chatgpt_to_claude(src, dst_path):
         else:
             plan.append(("by hand", f"MCP {n} ({s['type']})",
                          "remote server: add it as a claude.ai connector (Settings → Connectors), "
-                         f"it then follows the account{secrets_note(s)}"))
+                         f"it then follows the account{hidden_values_note(s)}"))
     if src["instructions"]:
         exists = os.path.exists(f"{cfg}/CLAUDE.md")
         plan.append(("skip" if exists else "translate", "AGENTS.md",
@@ -170,10 +170,10 @@ def plan_claude_to_chatgpt(src, dst_path):
         elif s["where"] == "Desktop":
             plan.append(("translate", f"MCP {n} (Desktop, {s['type']})",
                          "Codex never reads claude_desktop_config.json: Lanes adds it with "
-                         f"`codex mcp add`{secrets_note(s)}"))
+                         f"`codex mcp add`{hidden_values_note(s)}"))
         else:
             plan.append(("codex /import", f"MCP {n} (Claude Code, {s['type']})",
-                         "SSE servers and ${…} in command/args/url are dropped by Codex" + secrets_note(s)))
+                         "SSE servers and ${…} in command/args/url are dropped by Codex" + hidden_values_note(s)))
     for e in src["extensions"]:
         plan.append(("by hand", f"extension {e}", "a .mcpb bundle: no Codex equivalent, list it in the guide"))
     if src["instructions"]:
