@@ -1,6 +1,6 @@
 # Spike: moving and sharing between Claude and ChatGPT lanes
 
-Status: **planned** · Timebox: **5 working days** · Branch: `pego/spike-portability`
+Status: **done** (2026-12-09) · Timebox: **5 working days** · Branch: `pego/spike-portability`
 
 ## Why
 
