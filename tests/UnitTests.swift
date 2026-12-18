@@ -1282,7 +1282,16 @@ enum UnitTests {
             let m = Memory(id: "20261216-100000-abcd", created: "2026-12-16T10:00:00", from: "Claude · Work",
                            tags: [], text: "Bianchi pays at 60 days.")
             equal(MemoryHooks.context([]), nil)
-            expect(MemoryHooks.context([m])?.contains("- Bianchi pays at 60 days.  (from Claude · Work, 2026-12-16)") == true)
+            expect(MemoryHooks.context([m])?.hasSuffix("- Bianchi pays at 60 days.  (from Claude · Work, 2026-12-16)") == true)
+            // What a model saved and the user didn't keep says so.
+            var saved = m
+            saved.tags = [MemoryHooks.modelTag]
+            let both = MemoryHooks.context([m, saved]) ?? ""
+            expect(both.contains("- Bianchi pays at 60 days.  (from Claude · Work, 2026-12-16)\n"), both)
+            expect(both.hasSuffix("- Bianchi pays at 60 days.  (from Claude · Work, 2026-12-16, not reviewed)"), both)
+            expect(both.contains(MemoryHooks.unreviewedNote) && !both.contains("notes the user saved"), both)
+            equal(MemoryHooks.source(Memory(id: "20261216-100000-abcd", created: "", from: "", tags: [MemoryHooks.autoTag], text: "x")),
+                  "(from ?, , not reviewed)")
             let ask = MemoryHooks.extractionPrompt(message: "Bianchi pays at 60 days", known: [m])
             expect(ask.contains("- Bianchi pays at 60 days.") && ask.contains("<<<\nBianchi pays at 60 days\n>>>"))
             expect(MemoryHooks.extractionPrompt(message: "x", known: []).contains("(none)"))
