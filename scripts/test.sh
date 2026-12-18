@@ -397,9 +397,11 @@ ln -s "$acct_dir/Test/claude-config/projects" "$sandbox/.claude/projects"
 import_notes
 check "import: nothing from a folder shared with another reader" sh -c '[ -z "$1" ]' _ "$(imported "Grigio is on holiday")"
 rm -f "$sandbox/.claude/projects"
+notes_sum() { (cd "$notes_dir" && stat -f '%N %m' * && shasum *) }
+notes_before=$(notes_sum)
 import_notes
 check "import: and it comes in once the folder is the lane's own" sh -c '[ -n "$1" ]' _ "$(imported "Grigio is on holiday")"
-check "import: Claude Code's files are only read" sh -c '[ "$(ls -A "$1" | tr "\n" " ")" = "MEMORY.md grigio.md twice.md viola.md wifi.md " ]' _ "$notes_dir"
+check "import: Claude Code's files are only read" sh -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$notes_before" "$(notes_sum)"
 rm -rf "$acct_dir/Test/claude-config/projects"
 check "memory: off removes it" lanes_mem off test
 check "memory: and its hooks" sh -c '! grep -q lanes-mcp "$1"' _ "$hooks_cfg"
