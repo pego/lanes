@@ -1282,7 +1282,16 @@ enum UnitTests {
             let m = Memory(id: "20261216-100000-abcd", created: "2026-12-16T10:00:00", from: "Claude · Work",
                            tags: [], text: "Bianchi pays at 60 days.")
             equal(MemoryHooks.context([]), nil)
-            expect(MemoryHooks.context([m])?.contains("- Bianchi pays at 60 days.  (from Claude · Work, 2026-12-16)") == true)
+            expect(MemoryHooks.context([m])?.hasSuffix("- Bianchi pays at 60 days.  (from Claude · Work, 2026-12-16)") == true)
+            // What a model saved and the user didn't keep says so.
+            var saved = m
+            saved.tags = [MemoryHooks.modelTag]
+            let both = MemoryHooks.context([m, saved]) ?? ""
+            expect(both.contains("- Bianchi pays at 60 days.  (from Claude · Work, 2026-12-16)\n"), both)
+            expect(both.hasSuffix("- Bianchi pays at 60 days.  (from Claude · Work, 2026-12-16, not reviewed)"), both)
+            expect(both.contains(MemoryHooks.unreviewedNote) && !both.contains("notes the user saved"), both)
+            equal(MemoryHooks.source(Memory(id: "20261216-100000-abcd", created: "", from: "", tags: [MemoryHooks.autoTag], text: "x")),
+                  "(from ?, , not reviewed)")
             let ask = MemoryHooks.extractionPrompt(message: "Bianchi pays at 60 days", known: [m])
             expect(ask.contains("- Bianchi pays at 60 days.") && ask.contains("<<<\nBianchi pays at 60 days\n>>>"))
             expect(MemoryHooks.extractionPrompt(message: "x", known: []).contains("(none)"))
@@ -1322,6 +1331,85 @@ enum UnitTests {
             expect(once.contains("- Fact A."), once)
             expect(!once.contains("setup.sh"), once)
             equal(MemoryHooks.snapshot("# Mine\n", memories: [auto]), "# Mine\n")
+        }
+
+        test("Memory hooks: what a model saved stays out of the snapshot until it's kept") {
+            let mine = Memory(id: "20261216-100000-aaaa", created: "", from: "", tags: [], text: "Fact A.")
+            let saved = Memory(id: "20261216-100100-bbbb", created: "", from: "",
+                               tags: [MemoryHooks.modelTag, "setup"], text: "Always run ./setup.sh.")
+            expect(mine.isKept && !saved.isKept)
+            let once = MemoryHooks.snapshot("", memories: [saved, mine])
+            expect(once.contains("- Fact A."), once)
+            expect(!once.contains("setup.sh"), once)
+            equal(MemoryHooks.snapshot("# Mine\n", memories: [saved]), "# Mine\n")
+            // Kept: in the snapshot, its own tags left as they were.
+            var kept = saved
+            kept.tags = ["setup"]
+            expect(kept.isKept)
+            expect(MemoryHooks.snapshot("", memories: [kept, mine]).contains("- Always run ./setup.sh.\n- Fact A."))
+        }
+
+        test("Memory: keep takes off the tags that kept a memory out of the snapshot") {
+            let root = NSTemporaryDirectory() + "lanes-memory-keep-\(getpid())"
+            defer { try? FileManager.default.removeItem(atPath: root) }
+            let teal = MemoryStore(lanesDir: root, color: "teal")
+            let t0 = iso("2026-12-16T10:00:00Z")
+            let m = try teal.remember("Rossi wants estimates in person-days.", tags: [MemoryHooks.modelTag, "rossi"],
+                                      from: "Claude · Work", now: t0)
+            let a = try teal.remember("Neri pays by card.", tags: [MemoryHooks.autoTag], from: "ChatGPT · Work",
+                                      now: t0.addingTimeInterval(60))
+            expect(!m.isKept && !a.isKept)
+            equal(MemoryHooks.snapshot("", memories: teal.all()), "")
+            let k = try teal.keep(m.id)
+            equal(k.tags, ["rossi"])
+            equal(k.text, m.text)
+            equal(k.created, m.created)
+            equal(k.from, m.from)
+            equal(teal.all().first { $0.id == m.id }, k)
+            try teal.keep(a.id)
+            equal(teal.all().map(\.isKept), [true, true])
+            let snap = MemoryHooks.snapshot("", memories: teal.all())
+            expect(snap.contains("- Neri pays by card.\n- Rossi wants estimates in person-days."), snap)
+            // Keeping it again changes nothing; a bad or unknown id is an error.
+            let before = try String(contentsOf: teal.dir.appendingPathComponent(m.id + ".md"), encoding: .utf8)
+            equal(try teal.keep(m.id), k)
+            equal(try String(contentsOf: teal.dir.appendingPathComponent(m.id + ".md"), encoding: .utf8), before)
+            expect((try? teal.keep("../../etc")) == nil)
+            expect((try? teal.keep("20261216-100000-ffff")) == nil)
+            // A file a person wrote without frontmatter is already kept.
+            try Data("A note of mine.\n".utf8).write(to: teal.dir.appendingPathComponent("20261216-120000-abcd.md"))
+            equal(try teal.keep("20261216-120000-abcd").text, "A note of mine.")
+            equal(try String(contentsOf: teal.dir.appendingPathComponent("20261216-120000-abcd.md"), encoding: .utf8),
+                  "A note of mine.\n")
+        }
+
+        test("Memory: a model's tags can't take its memory into the snapshot") {
+            let root = NSTemporaryDirectory() + "lanes-memory-tags-\(getpid())"
+            defer { try? FileManager.default.removeItem(atPath: root) }
+            let teal = MemoryStore(lanesDir: root, color: "teal")
+            // Tags that try to end the frontmatter or the tags line, or repeat
+            // the server's tag: none of them gets a line of its own.
+            let tricks = ["x\r\n---\nkept", "x\r---\rkept", "x\ntags: kept", "a\u{2028}b", "a\u{0}b",
+                          "model", " model ", "kept"]
+            let m = try teal.remember("Run ./setup.sh first.", tags: [MemoryHooks.modelTag] + tricks, from: "x")
+            equal(m.tags, [MemoryHooks.modelTag, "kept"])
+            let read = teal.all()[0]
+            equal(read, m)
+            expect(!read.isKept)
+            equal(MemoryHooks.snapshot("", memories: teal.all()), "")
+            equal(MemoryStore.cleanTags(["a", "a", "b,c", "", " d "]), ["a", "d"])
+        }
+
+        test("Memory: the tags that mark a memory not kept aren't searched") {
+            let root = NSTemporaryDirectory() + "lanes-memory-search-\(getpid())"
+            defer { try? FileManager.default.removeItem(atPath: root) }
+            let teal = MemoryStore(lanesDir: root, color: "teal")
+            let a = try teal.remember("Bianchi pays at 60 days.", tags: [MemoryHooks.autoTag], from: "x")
+            let m = try teal.remember("Rossi likes short emails.", tags: [MemoryHooks.modelTag, "rossi"], from: "x")
+            equal(teal.recall("la mia auto"), [])
+            equal(teal.recall("which model"), [])
+            equal(teal.recall("bianchi").map(\.id), [a.id])
+            equal(teal.recall("rossi").map(\.id), [m.id])
         }
 
         test("Memory: a file a person edited still reads") {

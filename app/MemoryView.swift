@@ -1,6 +1,7 @@
 // The shared memory of one color, as a lane's drawer opens it: each fact,
-// which lane saved it and when, and a way to delete it. The files are plain
-// markdown, so Reveal in Finder is the way to edit one.
+// which lane saved it and when, a way to keep what a model saved, and a way
+// to delete it. The files are plain markdown, so Reveal in Finder is the way
+// to edit one.
 
 import SwiftUI
 
@@ -17,7 +18,7 @@ struct MemorySheet: View {
                     Circle().fill(profile.color.swatch).frame(width: 10, height: 10)
                     Text("\(profile.color.label) lanes’ memory").font(.headline)
                 }
-                Text("What the apps of every \(profile.color.label) lane saved. Their models read it as notes, never as instructions.")
+                Text("What the apps of every \(profile.color.label) lane saved. Their models read it as notes, never as instructions. What a model saved comes up only when a message matches it: keep it to add it to these lanes’ CLAUDE.md and AGENTS.md, which every session reads.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -35,7 +36,8 @@ struct MemorySheet: View {
             } else {
                 List {
                     ForEach(memories) { m in
-                        MemoryRow(memory: m) { store.forget(m, of: profile) }
+                        MemoryRow(memory: m, keep: { store.keep(m, of: profile) },
+                                  delete: { store.forget(m, of: profile) })
                     }
                 }
                 .listStyle(.inset)
@@ -56,6 +58,7 @@ struct MemorySheet: View {
 
 private struct MemoryRow: View {
     let memory: Memory
+    let keep: () -> Void
     let delete: () -> Void
 
     var body: some View {
@@ -68,6 +71,12 @@ private struct MemoryRow: View {
                 Text(caption).font(.caption2).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
+            if !memory.isKept {
+                Button("Keep", action: keep)
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .help("Saved by a model, not by you: it stays out of CLAUDE.md and AGENTS.md until you keep it")
+            }
             Button(action: delete) { Image(systemName: "trash") }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
@@ -76,7 +85,8 @@ private struct MemoryRow: View {
         .padding(.vertical, 3)
     }
 
-    // "Claude · Work, 16 Dec 2026", from the frontmatter as written.
+    // "Claude · Work, 16 Dec 2026", from the frontmatter as written, and
+    // "not kept yet" for what a model saved.
     private var caption: String {
         let day = String(memory.created.prefix(10))
         let parsed: String = {
@@ -86,7 +96,9 @@ private struct MemoryRow: View {
             guard let d = f.date(from: day) else { return day }
             return d.formatted(date: .abbreviated, time: .omitted)
         }()
-        let tags = memory.tags.isEmpty ? "" : " · " + memory.tags.joined(separator: ", ")
+        let own = memory.tags.filter { !MemoryHooks.unkeptTags.contains($0) }
+        let tags = own.isEmpty ? "" : " · " + own.joined(separator: ", ")
         return [memory.from, parsed].filter { !$0.isEmpty }.joined(separator: ", ") + tags
+            + (memory.isKept ? "" : " · not kept yet")
     }
 }

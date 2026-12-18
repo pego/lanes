@@ -17,8 +17,9 @@
 //       (they stay out of the snapshot: see MemoryHooks.autoTag).
 //       A Claude conversation never goes to OpenAI, or the other way round.
 //   lanes-mcp snapshot --lane <folder> [--clear]
-//       Writes the color's memory into a marked section of the lane's
-//       CLAUDE.md or AGENTS.md, which every session loads at its start.
+//       Writes the color's kept memories into a marked section of the
+//       lane's CLAUDE.md or AGENTS.md, which every session loads at its
+//       start. What a model saved stays out until the user keeps it.
 //   lanes-mcp shared --lane <folder> <file>
 //       Prints "shared" when another lane, or Claude Code or Codex outside
 //       Lanes, reads the same file: bin/lanes then keeps its hooks out of it.
