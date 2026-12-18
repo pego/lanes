@@ -2046,7 +2046,7 @@ cmd_memory() {
     if [[ -f "$MEMORY_EXTRACTOR_OFF" ]]; then
       info "Lanes doesn't save facts on its own; the apps' models still can. Turn it on with: lanes memory extractor on"
     else
-      ok "After each message, Lanes asks the lane's own model for new facts and saves them (paused near a limit)."
+      ok "After each message, Lanes asks the lane's own model for new facts and saves them (paused near a limit), and brings in Claude Code's own notes."
     fi
     return 0
   fi

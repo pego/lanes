@@ -1365,6 +1365,55 @@ enum UnitTests {
             equal(Memory.parse(id: m.id, markdown: m.markdown).text, m.text)
         }
 
+        test("Memory: what looks like a secret isn't saved") {
+            // Put together here, so no scanner takes this file for a leak.
+            let secrets = [
+                "The wifi password is Summer2026!", "password: hunter22", "La password del wifi è Estate2026",
+                "OPENAI_API_KEY=" + "abc123def456", "The API key for Orion is 9f8e7d6c5b4a",
+                "Use " + "sk-" + "ant-api03-abcdefghijklmnop", "token " + "ghp_" + String(repeating: "a1", count: 18),
+                "AWS id " + "AKIA" + "ABCDEFGHIJKLMNOP", "-----BEGIN " + "PRIVATE KEY-----",
+                "Connect to postgres://app:" + "s3cret@db.example.com/x",
+                "The alarm PIN is 4821", "CVV: 123", "Card 4111 1111 1111 1111", "Card 4111-1111-1111-1111.",
+                "Pay to IT60 X054 2811 1010 0000 0123 456", "IBAN DE89370400440532013000",
+            ]
+            for s in secrets { expect(MemorySecrets.found(in: s), s) }
+            let fine = [
+                "Bianchi pays at 60 days.", "Rossi's password policy asks for 12 characters.", "The password is required.",
+                "The token limit is 200000.", "The password rotation is 2026-12-31.", "The password manager is 1Password.",
+                "Tokens are stored in the keychain.", "The secret is in ~/.config/app/key2.", "PR #12 merged 2026-12-18 (36d5a0b).",
+                "Order 4111 1111 1111 1112 shipped.", "Call +39 051 1234567 in the morning.", "The Orion budget is 45000 euros.",
+                "Invoice 20261216101500 is paid.", "La chiave di volta è il contratto.", "Pin the 3 tabs.", "https://example.com:8080/a@b",
+            ]
+            for s in fine { expect(!MemorySecrets.found(in: s), s) }
+            let root = NSTemporaryDirectory() + "lanes-memory-secret-\(getpid())"
+            defer { try? FileManager.default.removeItem(atPath: root) }
+            let teal = MemoryStore(lanesDir: root, color: "teal")
+            do {
+                try teal.remember(secrets[0], from: "x")
+                expect(false, "a secret was saved")
+            } catch { equal(error as? MemoryError, .secret) }
+            equal(teal.all(), [])
+        }
+
+        test("Memory hooks: one of Claude Code's own notes") {
+            let file = "---\nname: bianchi\ndescription: \"Bianchi: pays \\\"late\\\"\"\nmetadata:\n  type: project\n---\n\nPays at 60 days, see [[rossi-terms]].\n"
+            let note = MemoryHooks.claudeCodeNote(file)
+            equal(note?.text, "Bianchi: pays \"late\"\n\nPays at 60 days, see rossi-terms.")
+            equal(note?.forms.contains("pays at 60 days see rossi terms"), true)
+            equal(note?.hasSecret, false)
+            equal(MemoryHooks.claudeCodeNote(file.replacingOccurrences(of: "\n", with: "\r\n"))?.text, note?.text)
+            equal(MemoryHooks.claudeCodeNote("Just a note.\n")?.text, "Just a note.")
+            equal(MemoryHooks.claudeCodeNote("---\ndescription: Same.\n---\nsame\n")?.text, "same")
+            equal(MemoryHooks.claudeCodeNote("---\nname: x\n---\n"), nil)
+            equal(MemoryHooks.claudeCodeNote(""), nil)
+            // Cut between words, and a secret past the cut still counts.
+            let long = MemoryHooks.claudeCodeNote(String(repeating: "word ", count: 400) + "password: hunter22")
+            expect((long?.text.count ?? 0) <= MemoryHooks.noteLimit && long?.text.hasSuffix("word …") == true, long?.text ?? "nil")
+            equal(long?.hasSecret, true)
+            expect(MemoryHooks.normalized("Pays at 60 days.") != MemoryHooks.normalized("Pays at 30 days."))
+            equal(MemoryHooks.normalized("  Pays — at 60 DAYS! "), "pays at 60 days")
+        }
+
         test("Memory: keep takes off the tags that kept a memory out of the snapshot") {
             let root = NSTemporaryDirectory() + "lanes-memory-keep-\(getpid())"
             defer { try? FileManager.default.removeItem(atPath: root) }
