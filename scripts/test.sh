@@ -355,6 +355,54 @@ lanes_sb_color "$mem_color"
 check "memory: and come back with it" grep -q "Bianchi pays at 60 days" "$acct_dir/Test/claude-config/CLAUDE.md"
 check "memory: no extraction with the extractor off" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory extractor off >/dev/null && printf "%s" "{\"prompt\":\"Verdi pays cash\",\"session_id\":\"t3\"}" | HOME="$1" "$3" hook prompt --lane Test >/dev/null && printf "%s" "{\"session_id\":\"t3\"}" | HOME="$1" "$3" hook stop --lane Test --lanes "$1/fake-lanes"; sleep 1; ! grep -rqs "Verdi" "$1/Library/Application Support/Lanes/memory/"*/; HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory extractor on >/dev/null' _ "$sandbox" "$installed/Contents/Resources/lanes" "$mem_tool"
 check "memory: hooks do nothing in the extractor's own session" sh -c '[ -z "$(printf "%s" "{\"prompt\":\"bianchi\"}" | LANES_MEMORY_EXTRACTOR=1 HOME="$1" "$2" hook prompt --lane Test)" ]' _ "$sandbox" "$mem_tool"
+# Claude Code's own notes come in at each snapshot and stop, as a model's.
+notes_dir="$acct_dir/Test/claude-config/projects/-Users-x-orion/memory"
+imported() { grep -l "$1" "$sandbox/Library/Application Support/Lanes/memory/"*/*.md 2>/dev/null | head -1 }
+import_notes() { HOME="$sandbox" "$mem_tool" import --lane Test </dev/null }
+mkdir -p "$notes_dir"
+note() { printf -- '---\nname: %s\ndescription: %s\nmetadata:\n  type: project\n---\n\n%s\n' "$1" "$2" "$3" > "$notes_dir/$1.md" }
+note viola "Viola bills monthly" "Viola wants one invoice a month."
+note wifi "Office wifi" "The wifi password is Summer2026!"
+note twice "Known already" "Bianchi pays at 60 days"
+print -- "- [Viola](viola.md) - index-only line" > "$notes_dir/MEMORY.md"
+printf '%s' '{"session_id":"none"}' | HOME="$sandbox" "$mem_tool" hook stop --lane Test --lanes /usr/bin/true
+check "import: Claude Code's note comes in after an answer" sh -c 'grep -qx "tags: model" "$1" && grep -q "^from: Claude Code · Test$" "$1"' _ "$(imported "Viola wants one invoice")"
+check "import: out of CLAUDE.md until it's kept" sh -c '! grep -q "Viola" "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"
+check "import: not its index, a secret or what's already saved" sh -c '[ -z "$1$2$3" ]' _ "$(imported "index-only")" "$(imported "Summer2026")" "$(imported "Known already")"
+check "import: again changes nothing" sh -c 'a=$(ls -lTR "$1"/*/); HOME="$2" "$3" import --lane Test </dev/null; [ "$a" = "$(ls -lTR "$1"/*/)" ]' _ "$sandbox/Library/Application Support/Lanes/memory" "$sandbox" "$mem_tool"
+note viola "Viola bills monthly" "Viola wants two invoices a month now."
+import_notes
+check "import: a changed note replaces its memory" sh -c '[ -z "$1" ] && [ -n "$2" ]' _ "$(imported "Viola wants one invoice")" "$(imported "Viola wants two invoices")"
+sed -i '' 's/^tags: model$/tags: /' "$(imported "Viola wants two invoices")"
+note viola "Viola bills monthly" "Viola wants weekly invoices."
+import_notes
+check "import: but never one the user kept" sh -c '[ -n "$1" ] && [ -n "$2" ]' _ "$(imported "Viola wants two invoices")" "$(imported "Viola wants weekly")"
+rm -f "$(imported "Viola wants weekly")"
+import_notes
+check "import: one deleted in Lanes stays deleted" sh -c '[ -z "$1" ]' _ "$(imported "Viola wants weekly")"
+note celeste "Celeste" "Celeste likes short emails."
+import_notes
+check "import: a new note comes in" sh -c '[ -n "$1" ]' _ "$(imported "Celeste likes short")"
+rm -f "$notes_dir/celeste.md"
+import_notes
+check "import: a note Claude Code deleted goes too" sh -c '[ -z "$1" ]' _ "$(imported "Celeste likes short")"
+HOME="$sandbox" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" memory extractor off >/dev/null
+note grigio "Grigio" "Grigio is on holiday in May."
+import_notes
+check "import: nothing with the extractor off" sh -c '[ -z "$1" ]' _ "$(imported "Grigio is on holiday")"
+HOME="$sandbox" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" memory extractor on >/dev/null
+# A projects folder that Claude Code outside Lanes reads too isn't the lane's.
+mkdir -p "$sandbox/.claude"
+ln -s "$acct_dir/Test/claude-config/projects" "$sandbox/.claude/projects"
+import_notes
+check "import: nothing from a folder shared with another reader" sh -c '[ -z "$1" ]' _ "$(imported "Grigio is on holiday")"
+rm -f "$sandbox/.claude/projects"
+notes_sum() { (cd "$notes_dir" && stat -f '%N %m' * && shasum *) }
+notes_before=$(notes_sum)
+import_notes
+check "import: and it comes in once the folder is the lane's own" sh -c '[ -n "$1" ]' _ "$(imported "Grigio is on holiday")"
+check "import: Claude Code's files are only read" sh -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$notes_before" "$(notes_sum)"
+rm -rf "$acct_dir/Test/claude-config/projects"
 check "memory: off removes it" lanes_mem off test
 check "memory: and its hooks" sh -c '! grep -q lanes-mcp "$1"' _ "$hooks_cfg"
 check "memory: and the snapshot" sh -c '! grep -q lanes-memory "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"

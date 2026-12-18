@@ -20,6 +20,7 @@
 //       Writes the color's kept memories into a marked section of the
 //       lane's CLAUDE.md or AGENTS.md, which every session loads at its
 //       start. What a model saved stays out until the user keeps it.
+//       First it imports Claude Code's own notes (mcp/Import.swift).
 //   lanes-mcp shared --lane <folder> <file>
 //       Prints "shared" when another lane, or Claude Code or Codex outside
 //       Lanes, reads the same file: bin/lanes then keeps its hooks out of it.
@@ -53,7 +54,11 @@ enum Hooks {
         case ("extract", _):
             if let job = args.last, job.hasSuffix(".json") { extract(server: server, lanes: lanes, job: job) }
         case ("snapshot", _):
-            snapshot(server: server, clear: args.contains("--clear"))
+            let clear = args.contains("--clear")
+            if !clear { Import.run(server: server) }
+            snapshot(server: server, clear: clear)
+        case ("import", _):
+            Import.run(server: server)
         default:
             return 2
         }
@@ -112,6 +117,8 @@ enum Hooks {
 
     static func stop(server: Server, lanes: String) {
         let input = readInput() ?? [:]
+        // Before the extractor, which then knows what Claude Code just noted.
+        Import.run(server: server)
         snapshot(server: server, clear: false)
         if (input["stop_hook_active"] as? Bool) == true { return }
         let pending = pendingFile(server, session: input["session_id"] as? String ?? "none")
@@ -266,18 +273,24 @@ enum Hooks {
     // A hard link is the same file too.
     static func shared(_ path: String, server: Server) -> Bool {
         let mine = canonical(path), mineID = fileID(mine)
-        let profiles = server.lanesDir + "/profiles"
-        var dirs = [server.home + "/.claude", server.home + "/.codex"]
-        for folder in (try? FileManager.default.contentsOfDirectory(atPath: profiles)) ?? [] where folder != server.lane.folder {
-            dirs += [profiles + "/" + folder + "/claude-config", profiles + "/" + folder + "/codex-home"]
-        }
         let names = ["CLAUDE.md", "AGENTS.md", "settings.json", "hooks.json"]
-        return dirs.contains { dir in
+        return otherConfigDirs(server).contains { dir in
             names.contains {
                 let other = canonical(dir + "/" + $0)
                 return other == mine || (mineID != nil && fileID(other) == mineID)
             }
         }
+    }
+
+    // Where the other lanes, and Claude Code and Codex outside Lanes, keep
+    // their settings.
+    static func otherConfigDirs(_ server: Server) -> [String] {
+        let profiles = server.lanesDir + "/profiles"
+        var dirs = [server.home + "/.claude", server.home + "/.codex"]
+        for folder in (try? FileManager.default.contentsOfDirectory(atPath: profiles)) ?? [] where folder != server.lane.folder {
+            dirs += [profiles + "/" + folder + "/claude-config", profiles + "/" + folder + "/codex-home"]
+        }
+        return dirs
     }
 
     // The path with every link in it followed, also when the file itself
