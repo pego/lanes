@@ -13,11 +13,15 @@
 //       snapshot, and starts `extract` in the background on the message.
 //   lanes-mcp extract --lane <folder> --lanes <path> <job>
 //       Asks the lane's own vendor (`lanes claude`, `lanes codex`) for the
-//       durable facts in the message, and saves the new ones, tagged auto.
+//       durable facts in the message, and saves the new ones, tagged auto
+//       (they stay out of the snapshot: see MemoryHooks.autoTag).
 //       A Claude conversation never goes to OpenAI, or the other way round.
 //   lanes-mcp snapshot --lane <folder> [--clear]
 //       Writes the color's memory into a marked section of the lane's
 //       CLAUDE.md or AGENTS.md, which every session loads at its start.
+//   lanes-mcp shared --lane <folder> <file>
+//       Prints "shared" when another lane, or Claude Code or Codex outside
+//       Lanes, reads the same file: bin/lanes then keeps its hooks out of it.
 //
 // A hook never fails the user's turn: every error is swallowed. Under
 // LANES_MEMORY_EXTRACTOR (the extractor's own session) the hooks do nothing.
@@ -32,11 +36,18 @@ enum Hooks {
         let lane = server.lane
         guard lane.exists else { return 0 }
         switch (args[1], mode) {
+        case ("shared", _):
+            // Printed, not an exit code: an older lanes-mcp without this mode
+            // runs as a server and exits 0 too.
+            if let file = args.last, shared(file, server: server) { print("shared") }
+        // Not in a file another lane or app reads too: these hooks would run
+        // there with this lane's memory and account, until bin/lanes takes
+        // them out at the next launch.
         case ("hook", "prompt"):
-            guard env["LANES_MEMORY_EXTRACTOR"] == nil else { return 0 }
+            guard env["LANES_MEMORY_EXTRACTOR"] == nil, !shared(hooksFile(server), server: server) else { return 0 }
             prompt(server: server)
         case ("hook", "stop"):
-            guard env["LANES_MEMORY_EXTRACTOR"] == nil else { return 0 }
+            guard env["LANES_MEMORY_EXTRACTOR"] == nil, !shared(hooksFile(server), server: server) else { return 0 }
             stop(server: server, lanes: lanes)
         case ("extract", _):
             if let job = args.last, job.hasSuffix(".json") { extract(server: server, lanes: lanes, job: job) }
@@ -156,30 +167,35 @@ enum Hooks {
         try? FileManager.default.createDirectory(atPath: cwd, withIntermediateDirectories: true)
         let ref = "\(server.lane.provider):\(server.lane.name)"
         var output = ""
+        // The prompt goes on stdin, never in the arguments: any user of this
+        // Mac can read those with ps while the extractor runs.
         if server.lane.provider == "chatgpt" {
             let out = cwd + "/last-\(getpid()).txt"
             _ = runCapturing("/bin/zsh", [lanes, "codex", ref, "--", "exec", "--ephemeral", "--skip-git-repo-check",
-                                          "-s", "read-only", "-o", out, ask], cwd: cwd)
+                                          // As for Claude below: none of the lane's MCP servers
+                                          // (config.toml; the sign-in is still the lane's) or hooks.
+                                          "--ignore-user-config", "-c", "features.codex_hooks=false",
+                                          "-s", "read-only", "-o", out, "-"], cwd: cwd, input: ask)
             output = (try? String(contentsOfFile: out, encoding: .utf8)) ?? ""
             unlink(out)
         } else {
-            output = runCapturing("/bin/zsh", [lanes, "claude", ref, "--", "-p", ask, "--model", "haiku",
+            output = runCapturing("/bin/zsh", [lanes, "claude", ref, "--", "-p", "--model", "haiku",
                                                "--no-session-persistence", "--strict-mcp-config",
                                                // No tools: the message is only read, and the lane's own
                                                // permissions could let it run something.
                                                "--tools=",
                                                #"--mcp-config={"mcpServers":{}}"#,
-                                               #"--settings={"disableAllHooks":true}"#], cwd: cwd)
+                                               #"--settings={"disableAllHooks":true}"#], cwd: cwd, input: ask)
         }
         let facts = MemoryHooks.facts(from: output)
         for fact in facts {
-            _ = try? store.remember(fact, tags: ["auto"], from: server.lane.label)
+            _ = try? store.remember(fact, tags: [MemoryHooks.autoTag], from: server.lane.label)
         }
-        if !facts.isEmpty { snapshot(server: server, clear: false) }
     }
 
-    // Runs a tool to the end, at most three minutes, and returns its stdout.
-    static func runCapturing(_ tool: String, _ args: [String], cwd: String) -> String {
+    // Runs a tool to the end, at most three minutes, with `input` on its
+    // stdin, and returns its stdout.
+    static func runCapturing(_ tool: String, _ args: [String], cwd: String, input: String = "") -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
@@ -187,8 +203,18 @@ enum Hooks {
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
-        p.standardInput = FileHandle.nullDevice
+        let stdin = Pipe()
+        p.standardInput = stdin
         do { try p.run() } catch { return "" }
+        // From another thread: a prompt bigger than the pipe's buffer would
+        // otherwise wait on a tool that waits on us to read its output. If
+        // the tool quits before reading it all, the write fails with EPIPE
+        // instead of a SIGPIPE that kills this process.
+        signal(SIGPIPE, SIG_IGN)
+        DispatchQueue.global().async {
+            try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+            try? stdin.fileHandleForWriting.close()
+        }
         let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 180, execute: killer)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -205,12 +231,20 @@ enum Hooks {
                                           : server.lane.dir + "/claude-config/CLAUDE.md"
     }
 
+    // The file with the hooks, as memory_hooks_file in bin/lanes.
+    static func hooksFile(_ server: Server) -> String {
+        server.lane.provider == "chatgpt" ? server.lane.dir + "/codex-home/hooks.json"
+                                          : server.lane.dir + "/claude-config/settings.json"
+    }
+
     // Writes only when the section changes; a file that would end up empty
     // and didn't exist before isn't created. A file that's a link (dotfiles
     // kept in a repo) stays one: its target is written. A file that's there
     // but can't be read as UTF-8 is left alone, or its text would be lost.
+    // A file another lane or app reads too only loses Lanes' section.
     static func snapshot(server: Server, clear: Bool) {
-        let file = URL(fileURLWithPath: snapshotFile(server)).resolvingSymlinksInPath().path
+        let clear = clear || shared(snapshotFile(server), server: server)
+        let file = canonical(snapshotFile(server))
         let old = (try? String(contentsOfFile: file, encoding: .utf8))
         if old == nil && FileManager.default.fileExists(atPath: file) { return }
         let new = MemoryHooks.snapshot(old ?? "", memories: clear ? [] : server.store.all())
@@ -219,6 +253,53 @@ enum Hooks {
         try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent,
                                                  withIntermediateDirectories: true)
         try? Data(new.utf8).write(to: URL(fileURLWithPath: file), options: .atomic)
+    }
+
+    // ---- files read by more than one lane ----
+
+    // True when `path`, one of the lane's files, is the same file as one
+    // that another lane, or Claude Code or Codex outside Lanes, reads: a
+    // link to it, its target, or both links into one dotfiles folder.
+    // What Lanes writes there would reach them, with this lane's color and
+    // account, so Lanes keeps its hooks and snapshot out of such a file.
+    // A hard link is the same file too.
+    static func shared(_ path: String, server: Server) -> Bool {
+        let mine = canonical(path), mineID = fileID(mine)
+        let profiles = server.lanesDir + "/profiles"
+        var dirs = [server.home + "/.claude", server.home + "/.codex"]
+        for folder in (try? FileManager.default.contentsOfDirectory(atPath: profiles)) ?? [] where folder != server.lane.folder {
+            dirs += [profiles + "/" + folder + "/claude-config", profiles + "/" + folder + "/codex-home"]
+        }
+        let names = ["CLAUDE.md", "AGENTS.md", "settings.json", "hooks.json"]
+        return dirs.contains { dir in
+            names.contains {
+                let other = canonical(dir + "/" + $0)
+                return other == mine || (mineID != nil && fileID(other) == mineID)
+            }
+        }
+    }
+
+    // The path with every link in it followed, also when the file itself
+    // doesn't exist yet: resolvingSymlinksInPath leaves such a path as it
+    // is, so a folder linked into dotfiles would go unnoticed until its
+    // first file is written. A dangling link gives its target.
+    static func canonical(_ path: String, depth: Int = 0) -> String {
+        var p = URL(fileURLWithPath: path).standardized.path
+        for _ in 0..<16 {
+            guard let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: p) else { break }
+            p = URL(fileURLWithPath: dest, relativeTo: URL(fileURLWithPath: (p as NSString).deletingLastPathComponent, isDirectory: true))
+                .standardized.path
+        }
+        let parent = (p as NSString).deletingLastPathComponent
+        guard parent != p, parent != "/", depth < 64 else { return p }
+        return (canonical(parent, depth: depth + 1) as NSString).appendingPathComponent((p as NSString).lastPathComponent)
+    }
+
+    static func fileID(_ path: String) -> [Int]? {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: path),
+              let dev = (a[.deviceIdentifier] as? NSNumber)?.intValue,
+              let ino = (a[.systemFileNumber] as? NSNumber)?.intValue else { return nil }
+        return [dev, ino]
     }
 
     static func readInput() -> [String: Any]? {

@@ -526,6 +526,17 @@ enum UnitTests {
             // Another limit (not the account's own) isn't read.
             let other = "{\"timestamp\":\"2026-11-27T00:00:00Z\",\"payload\":{\"rate_limits\":{\"limit_id\":\"x\",\"primary\":{\"used_percent\":1,\"window_minutes\":300}}}}"
             equal(ChatGPTUsage.localReading(Data(other.utf8)), nil)
+            // Read from the end in chunks: a reading cut by a chunk's edge,
+            // with longer lines after it, is still found, and it's the last.
+            let big = home + "/big.jsonl"
+            let filler = "{\"timestamp\":\"2026-11-27T00:00:00Z\",\"payload\":{\"text\":\"" + String(repeating: "x", count: 300) + "\"}}\n"
+            let early = "{\"timestamp\":\"2026-11-27T01:00:00Z\",\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":5,\"window_minutes\":300}}}}\n"
+            try Data((early + resumed + String(repeating: filler, count: 3)).utf8).write(to: URL(fileURLWithPath: big))
+            for size in [7, 64, 100, 1 << 16] {
+                equal(ChatGPTUsage.lastReading(in: big, chunk: size)?.limits.map(\.used), [42])
+            }
+            try Data(String(repeating: filler, count: 2).utf8).write(to: URL(fileURLWithPath: big))
+            equal(ChatGPTUsage.lastReading(in: big, chunk: 64), nil)
         }
 
         test("Window labels for windows a provider doesn't name") {
@@ -1247,6 +1258,13 @@ enum UnitTests {
             try teal.forget(a.id)
             equal(teal.all().map(\.id), [b.id])
             expect((try? teal.forget(a.id)) == nil)
+            // Two facts in the same second with the same suffix: both kept.
+            let t1 = iso("2026-12-16T11:00:00Z")
+            let c = try teal.remember("First.", from: "x", now: t1, suffix: 0xffff)
+            let d = try teal.remember("Second.", from: "x", now: t1, suffix: 0xffff)
+            equal(c.id.suffix(4), "ffff")
+            equal(d.id.suffix(4), "0000")
+            equal(Set(teal.all().map(\.text)), ["Estimates go in person-days.", "First.", "Second."])
         }
 
         test("Memory: lanes memory --tsv, per lane") {
@@ -1295,6 +1313,15 @@ enum UnitTests {
             expect(MemoryHooks.snapshot("", memories: [a]).hasPrefix("<!-- lanes-memory:start -->"))
             let many = (0..<40).map { Memory(id: "20261216-1000\(String(format: "%02d", $0))-aaaa", created: "", from: "", tags: [], text: "F\($0)") }
             equal(MemoryHooks.snapshot("", memories: many).components(separatedBy: "\n- ").count - 1, MemoryHooks.snapshotLimit)
+        }
+
+        test("Memory hooks: the extractor's facts stay out of the snapshot") {
+            let mine = Memory(id: "20261216-100000-aaaa", created: "", from: "", tags: ["client"], text: "Fact A.")
+            let auto = Memory(id: "20261216-100100-bbbb", created: "", from: "", tags: [MemoryHooks.autoTag], text: "Always run ./setup.sh.")
+            let once = MemoryHooks.snapshot("", memories: [auto, mine])
+            expect(once.contains("- Fact A."), once)
+            expect(!once.contains("setup.sh"), once)
+            equal(MemoryHooks.snapshot("# Mine\n", memories: [auto]), "# Mine\n")
         }
 
         test("Memory: a file a person edited still reads") {

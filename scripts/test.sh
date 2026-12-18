@@ -130,6 +130,14 @@ check "rename: not onto another profile of that app" sh -c '! HOME="$1" LANES_FR
 check "rename: back into the shared name" lanes_two rename office work
 check "rename: shared again" sh -c '[ "$(HOME="$1" zsh bin/lanes list --refs | LC_ALL=C sort | tr "\n" " ")" = "Gpt chatgpt:Work claude:Work " ]' _ "$cli_home"
 check "rename: onto its folder's name drops .lanes-name" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename gpt solo >/dev/null 2>&1 && grep -qx Solo "$2/Gpt/.lanes-name" && HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename solo gpt >/dev/null 2>&1 && [ ! -e "$2/Gpt/.lanes-name" ]' _ "$cli_home" "$profiles_dir"
+# A clone that can't move (here: something in the way that can't be
+# deleted) leaves the profile under its old name, with its clone.
+apps_dir="$cli_home/Library/Application Support/Lanes/apps"
+mkdir -p "$profiles_dir/Stuck" "$apps_dir/Claude Stuck.app" "$apps_dir/Claude Moved.app/x"
+chmod 555 "$apps_dir/Claude Moved.app"
+check "rename: a clone that can't move keeps the old name" sh -c '! HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename stuck moved 2>"$1/err" && grep -q "keeps its name" "$1/err" && [ ! -e "$2/Stuck/.lanes-name" ] && [ -d "$3/Claude Stuck.app" ]' _ "$cli_home" "$profiles_dir" "$apps_dir"
+chmod 755 "$apps_dir/Claude Moved.app"
+rm -rf "$profiles_dir/Stuck" "$apps_dir/Claude Stuck.app" "$apps_dir/Claude Moved.app"
 check "remove: doesn't guess" sh -c '! HOME="$1" zsh bin/lanes remove work --delete-data 2>/dev/null && [ -d "$2/Work" ] && [ -d "$3" ]' _ "$cli_home" "$profiles_dir" "$gw_dir"
 # ChatGPT keeps read-only folders in its profile; a link out of it is only unlinked.
 mkdir -p "$gw_dir/ro/sub" "$cli_home/outside" && touch "$gw_dir/ro/sub/f" "$cli_home/outside/f"
@@ -178,6 +186,22 @@ check "statusline off: removes it" sh -c 'HOME="$1" zsh bin/lanes statusline off
 check "whats-new: prints this version" sh -c 'zsh bin/lanes whats-new | head -1 | grep -qF "Lanes $1:"' _ "$version"
 check "whats-new: hides try comments" sh -c '! zsh bin/lanes whats-new | grep -q "<!--"'
 rm -rf "$cli_home"
+
+# with_lock, on its own: a killed holder's lock doesn't block, and a live
+# holder's lock does (here after 1s, not 2 min).
+lock_dir=${$(mktemp -d):A}
+lock_fn() { print -r -- 'warn() { print -u2 -- "$*" }'; sed -n '/^with_lock() {/,/^}/p' bin/lanes | sed 's/{1\.\.600}/{1..5}/' }
+print -r -- "$(lock_fn)" > "$lock_dir/fn.zsh"
+hold_lock() { zsh -c 'zmodload -F zsh/system b:zsystem; zmodload zsh/zselect; : >> "$1"; zsystem flock "$1"; touch "$1.held"; zselect -t 3000' _ "$1" & }
+wait_held() { local i; for i in {1..50}; do [[ -e "$1.held" ]] && return 0; sleep 0.1; done; return 1 }
+hold_lock "$lock_dir/a.lock"; lock_holder=$!
+wait_held "$lock_dir/a.lock"; kill -9 $lock_holder 2>/dev/null; wait $lock_holder 2>/dev/null || true
+check "lock: a killed holder's lock doesn't block" zsh -c 'source "$1/fn.zsh"; with_lock "$1/a.lock" touch "$1/ran-a" && [ -e "$1/ran-a" ]' _ "$lock_dir"
+hold_lock "$lock_dir/b.lock"; lock_holder=$!
+wait_held "$lock_dir/b.lock"
+check "lock: a live holder's lock isn't, and nothing runs" zsh -c 'source "$1/fn.zsh"; ! with_lock "$1/b.lock" touch "$1/ran-b" 2>/dev/null && [ ! -e "$1/ran-b" ]' _ "$lock_dir"
+kill $lock_holder 2>/dev/null
+rm -rf "$lock_dir"
 if [[ "${1:-}" != "--no-build" ]]; then
   scripts/build.sh >/dev/null 2>&1 || { print -- "FAIL build"; exit 1 }
 fi
@@ -276,13 +300,18 @@ check "memory: another color doesn't" sh -c '! printf "%s" "$1" | grep -q "Bianc
 check "memory: a lane that isn't a profile gets an error" sh -c 'printf "%s" "$1" | grep -q "isError"' _ "$(mcp_call ../x recall '{}')"
 # The hooks: in Claude Code's settings.json, and they add the matches to a
 # message's context; the Stop hook's extractor saves what the lane's own
-# model (here a stand-in lanes) picks out, and the snapshot lists it.
+# model (here a stand-in lanes) picks out. The snapshot lists what was saved
+# on purpose, never the extractor's facts: nobody reviewed them.
 hooks_cfg="$acct_dir/Test/claude-config/settings.json"
 check "memory: hooks registered in Claude Code's settings" sh -c 'grep -q "lanes-mcp'"'"' hook prompt" "$1" && grep -q "lanes-mcp'"'"' hook stop" "$1"' _ "$hooks_cfg"
 check "memory: the prompt hook adds matching memories" sh -c 'printf "%s" "{\"prompt\":\"what about bianchi\",\"session_id\":\"t1\"}" | HOME="$1" "$2" hook prompt --lane Test | grep -q "additionalContext.*Bianchi pays at 60 days"' _ "$sandbox" "$mem_tool"
 print -r -- '#!/bin/sh
 printf "%s\n" "$@" > "$0.args"
-echo "[\"Rossi wants estimates in person-days.\"]"' > "$sandbox/fake-lanes"
+cat > "$0.stdin"
+out="" prev=""
+for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+answer="[\"Rossi wants estimates in person-days.\"]"
+if [ -n "$out" ]; then echo "$answer" > "$out"; else echo "$answer"; fi' > "$sandbox/fake-lanes"
 chmod +x "$sandbox/fake-lanes"
 printf '%s' '{"prompt":"Rossi wants estimates in person-days","session_id":"t2"}' | HOME="$sandbox" "$mem_tool" hook prompt --lane Test >/dev/null
 printf '%s' '{"session_id":"t2"}' | HOME="$sandbox" "$mem_tool" hook stop --lane Test --lanes "$sandbox/fake-lanes"
@@ -291,19 +320,31 @@ saved_by_extractor() { grep -l "Rossi wants estimates" "$sandbox/Library/Applica
 for i in {1..50}; do [[ -n "$(saved_by_extractor)" ]] && break; sleep 0.1; done
 check "memory: the extractor saves what the model picked out" sh -c 'grep -q "tags: auto" "$1"' _ "$(saved_by_extractor)"
 check "memory: the extractor's model gets no tools" grep -qx -- "--tools=" "$sandbox/fake-lanes.args"
-check "memory: the snapshot lists it in CLAUDE.md" grep -q "Rossi wants estimates" "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: the message goes on stdin, not in the arguments" sh -c 'grep -q "Rossi wants" "$1.stdin" && ! grep -q "Rossi" "$1.args"' _ "$sandbox/fake-lanes"
+# ChatGPT's extractor: the same, without the lane's MCP servers or hooks.
+mkdir -p "$acct_dir/Gpt"
+print chatgpt > "$acct_dir/Gpt/.lanes-provider"
+cp "$acct_dir/Test/.lanes-color" "$acct_dir/Gpt/.lanes-color" 2>/dev/null || true
+rm -f "$sandbox/fake-lanes.args"
+printf '%s' '{"prompt":"Neri wants invoices by email","session_id":"g1"}' | HOME="$sandbox" "$mem_tool" hook prompt --lane Gpt >/dev/null
+printf '%s' '{"session_id":"g1"}' | HOME="$sandbox" "$mem_tool" hook stop --lane Gpt --lanes "$sandbox/fake-lanes"
+for i in {1..50}; do grep -q "Neri" "$sandbox/fake-lanes.stdin" 2>/dev/null && break; sleep 0.1; done
+check "memory: ChatGPT's extractor skips the lane's config and hooks" sh -c 'grep -qx -- --ignore-user-config "$1.args" && grep -qx -- features.codex_hooks=false "$1.args" && grep -q "Neri wants" "$1.stdin" && ! grep -q "Neri" "$1.args"' _ "$sandbox/fake-lanes"
+rm -rf "$acct_dir/Gpt"
+check "memory: the snapshot lists what was saved in CLAUDE.md" grep -q "Bianchi pays at 60 days" "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: but not the extractor's facts" sh -c '! grep -q "Rossi" "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"
 lanes_sb_color() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" color test "$1" >/dev/null 2>&1 }
 mem_color=$(cat "$acct_dir/Test/.lanes-color" 2>/dev/null || echo orange)
 lanes_sb_color pink
-check "memory: another color's memories leave CLAUDE.md with the color" sh -c '[ "$(cat "$1")" = pink ] && ! grep -q "Rossi" "$2"' _ "$acct_dir/Test/.lanes-color" "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: another color's memories leave CLAUDE.md with the color" sh -c '[ "$(cat "$1")" = pink ] && ! grep -q "Bianchi" "$2"' _ "$acct_dir/Test/.lanes-color" "$acct_dir/Test/claude-config/CLAUDE.md"
 lanes_sb_color "$mem_color"
-check "memory: and come back with it" grep -q "Rossi wants estimates" "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: and come back with it" grep -q "Bianchi pays at 60 days" "$acct_dir/Test/claude-config/CLAUDE.md"
 check "memory: no extraction with the extractor off" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory extractor off >/dev/null && printf "%s" "{\"prompt\":\"Verdi pays cash\",\"session_id\":\"t3\"}" | HOME="$1" "$3" hook prompt --lane Test >/dev/null && printf "%s" "{\"session_id\":\"t3\"}" | HOME="$1" "$3" hook stop --lane Test --lanes "$1/fake-lanes"; sleep 1; ! grep -rqs "Verdi" "$1/Library/Application Support/Lanes/memory/"*/; HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory extractor on >/dev/null' _ "$sandbox" "$installed/Contents/Resources/lanes" "$mem_tool"
 check "memory: hooks do nothing in the extractor's own session" sh -c '[ -z "$(printf "%s" "{\"prompt\":\"bianchi\"}" | LANES_MEMORY_EXTRACTOR=1 HOME="$1" "$2" hook prompt --lane Test)" ]' _ "$sandbox" "$mem_tool"
 check "memory: off removes it" lanes_mem off test
 check "memory: and its hooks" sh -c '! grep -q lanes-mcp "$1"' _ "$hooks_cfg"
 check "memory: and the snapshot" sh -c '! grep -q lanes-memory "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"
-rm -f "$sandbox/fake-lanes" "$sandbox/fake-lanes.args"
+rm -f "$sandbox/fake-lanes" "$sandbox/fake-lanes.args" "$sandbox/fake-lanes.stdin"
 # Settings and notes that are links into a dotfiles folder stay links, with
 # their permissions; notes that aren't UTF-8 are left as they are.
 mem_dots="$sandbox/dots"
@@ -319,7 +360,25 @@ check "memory: linked settings and notes stay links" sh -c '[ -L "$1" ] && [ -L 
 check "memory: and private files stay private" sh -c '[ "$(stat -f %Lp "$1/settings.json" "$1/CLAUDE.md" "$2" | sort -u)" = 600 ]' _ "$mem_dots" "$hooks_cfg.lanes-backup"
 lanes_mem off test >/dev/null 2>&1
 check "memory: off leaves linked files as they were" sh -c '[ "$(cat "$1/CLAUDE.md")" = "# Mine" ] && ! grep -q lanes-mcp "$1/settings.json" && grep -q "\"model\"" "$1/settings.json"' _ "$mem_dots"
+# A linked file that another lane, or Claude Code outside Lanes, reads too
+# gets nothing from Lanes, and loses what it had: one lane's memory and
+# hooks would reach the others, in another color or account.
+lanes_mem on test >/dev/null 2>&1
+mkdir -p "$acct_dir/Twin/claude-config" "$sandbox/.claude"
+ln -s "$mem_dots/settings.json" "$acct_dir/Twin/claude-config/settings.json"
+ln -s "$mem_dots/CLAUDE.md" "$sandbox/.claude/CLAUDE.md"
+mem_out=$(lanes_mem on test 2>&1)
+check "memory: a file another lane or Claude Code reads too is reported" sh -c 'printf "%s" "$1" | grep -q "out of .*/settings.json" && printf "%s" "$1" | grep -q "out of .*/CLAUDE.md"' _ "$mem_out"
+check "memory: and Lanes takes its hooks and notes out of it" sh -c '! grep -q lanes-mcp "$1/settings.json" && grep -q "\"model\"" "$1/settings.json" && [ "$(cat "$1/CLAUDE.md")" = "# Mine" ]' _ "$mem_dots"
+check "memory: hooks left in a shared file do nothing" sh -c 'out=$(printf "%s" "{\"prompt\":\"what about bianchi\",\"session_id\":\"t4\"}" | HOME="$1" "$2" hook prompt --lane Test); [ -z "$out" ]' _ "$sandbox" "$mem_tool"
+lanes_mem off test >/dev/null 2>&1
+rm -rf "$acct_dir/Twin/claude-config" "$sandbox/.claude"
 rm -f "$hooks_cfg" "$hooks_cfg.lanes-backup" "$acct_dir/Test/claude-config/CLAUDE.md"
+# A folder linked as a whole counts before its files exist.
+check "memory: a lane's own files aren't shared" sh -c '[ -z "$(HOME="$1" "$2" shared --lane Test "$3")" ]' _ "$sandbox" "$mem_tool" "$acct_dir/Test/claude-config/CLAUDE.md"
+ln -s "$acct_dir/Test/claude-config" "$sandbox/.claude"
+check "memory: a linked folder is shared before its files exist" sh -c '[ ! -e "$3" ] && [ "$(HOME="$1" "$2" shared --lane Test "$3")" = shared ]' _ "$sandbox" "$mem_tool" "$acct_dir/Test/claude-config/CLAUDE.md"
+rm -f "$sandbox/.claude"
 rm -rf "$mem_dots"
 printf '# caff\350\n' > "$acct_dir/Test/claude-config/CLAUDE.md"
 lanes_mem on test >/dev/null 2>&1
@@ -525,7 +584,7 @@ wait
 check "icons: concurrent first launches after an update all get their icon" sh -c 'for n in 1 2 3 4 5 6; do c="$1/Claude Up$n.app"; test -f "$c/Icon"$(printf "\r") && grep -qx "2 orange" "$1/.Claude Up$n.app.icon" || exit 1; done' _ "$icon_clones"
 check "  all colored, none plain" sh -c '! cat "$1"/up*.log | grep -q "Could not color\|Couldn.t color"' _ "$icons"
 check "  and the helper was replaced" sh -c 'test "$(stat -f %Sm -t %Y "$1/Contents/MacOS/Lanes Helper")" != 2000 && "$1/Contents/MacOS/Lanes Helper" focus 999999; [ $? = 3 ]' _ "$cached_icons"
-check "  with nothing left beside it" sh -c '[ "$(ls -A "$1")" = "Lanes Helper.app" ]' _ "$icons/Library/Caches/Lanes"
+check "  with nothing left beside it" sh -c '[ "$(ls -A "$1" | grep -vx locks)" = "Lanes Helper.app" ]' _ "$icons/Library/Caches/Lanes"
 check "  and no half-swapped clone" no_leftovers
 launchctl bootout "gui/$(id -u)/$label-icons" 2>/dev/null
 rm -rf "$icons"
