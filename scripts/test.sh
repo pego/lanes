@@ -294,14 +294,19 @@ mcp_call() {
     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" |
     HOME="$sandbox" "$mem_tool" --lane "$1"
 }
-check "memory: remember saves a file" sh -c '[ -n "$(printf "%s" "$1" | grep "Saved as")" ]' _ "$(mcp_call Test remember '{"text":"Bianchi pays at 60 days."}')"
+check "memory: remember saves a file" sh -c '[ -n "$(printf "%s" "$1" | grep "Saved as")" ]' _ "$(mcp_call Test remember '{"text":"Bianchi pays at 60 days.","tags":["kept"]}')"
+# What a model saves is tagged as the model's, whatever tags it sends, so it
+# stays out of the snapshot until the user keeps it.
+saved_bianchi() { grep -l "Bianchi pays at 60 days" "$sandbox/Library/Application Support/Lanes/memory/"*/*.md 2>/dev/null | head -1 }
+check "memory: remember tags it as the model's, whatever tags it sends" grep -qx "tags: model, kept" "$(saved_bianchi)"
 check "memory: the same color recalls it" sh -c 'printf "%s" "$1" | grep -q "Bianchi pays at 60 days"' _ "$(mcp_call Twin recall '{"query":"bianchi"}')"
 check "memory: another color doesn't" sh -c '! printf "%s" "$1" | grep -q "Bianchi"' _ "$(mcp_call Other recall '{"query":"bianchi"}')"
 check "memory: a lane that isn't a profile gets an error" sh -c 'printf "%s" "$1" | grep -q "isError"' _ "$(mcp_call ../x recall '{}')"
 # The hooks: in Claude Code's settings.json, and they add the matches to a
 # message's context; the Stop hook's extractor saves what the lane's own
-# model (here a stand-in lanes) picks out. The snapshot lists what was saved
-# on purpose, never the extractor's facts: nobody reviewed them.
+# model (here a stand-in lanes) picks out. The snapshot lists only what the
+# user kept: never the extractor's facts, nor what a model saved with
+# remember, until the user keeps it.
 hooks_cfg="$acct_dir/Test/claude-config/settings.json"
 check "memory: hooks registered in Claude Code's settings" sh -c 'grep -q "lanes-mcp'"'"' hook prompt" "$1" && grep -q "lanes-mcp'"'"' hook stop" "$1"' _ "$hooks_cfg"
 check "memory: the prompt hook adds matching memories" sh -c 'printf "%s" "{\"prompt\":\"what about bianchi\",\"session_id\":\"t1\"}" | HOME="$1" "$2" hook prompt --lane Test | grep -q "additionalContext.*Bianchi pays at 60 days"' _ "$sandbox" "$mem_tool"
@@ -331,8 +336,15 @@ printf '%s' '{"session_id":"g1"}' | HOME="$sandbox" "$mem_tool" hook stop --lane
 for i in {1..50}; do grep -q "Neri" "$sandbox/fake-lanes.stdin" 2>/dev/null && break; sleep 0.1; done
 check "memory: ChatGPT's extractor skips the lane's config and hooks" sh -c 'grep -qx -- --ignore-user-config "$1.args" && grep -qx -- features.codex_hooks=false "$1.args" && grep -q "Neri wants" "$1.stdin" && ! grep -q "Neri" "$1.args"' _ "$sandbox/fake-lanes"
 rm -rf "$acct_dir/Gpt"
-check "memory: the snapshot lists what was saved in CLAUDE.md" grep -q "Bianchi pays at 60 days" "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: the snapshot leaves out what a model saved" sh -c '! grep -qs "Bianchi" "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"
+# Keep in the app's memory list takes the tag off (unit tested); taking it
+# off in the file, as a person can, does the same.
+sed -i '' 's/^tags: model, kept$/tags: kept/' "$(saved_bianchi)"
+HOME="$sandbox" "$mem_tool" snapshot --lane Test </dev/null
+check "memory: once kept, the snapshot lists it in CLAUDE.md" grep -q "Bianchi pays at 60 days" "$acct_dir/Test/claude-config/CLAUDE.md"
 check "memory: but not the extractor's facts" sh -c '! grep -q "Rossi" "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: what isn't kept still comes up in the prompt hook" sh -c 'printf "%s" "{\"prompt\":\"rossi estimates\",\"session_id\":\"t5\"}" | HOME="$1" "$2" hook prompt --lane Test | grep -q "additionalContext.*Rossi wants estimates"' _ "$sandbox" "$mem_tool"
+check "memory: and in recall" sh -c 'printf "%s" "$1" | grep -q "Rossi wants estimates"' _ "$(mcp_call Test recall '{"query":"rossi"}')"
 lanes_sb_color() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" color test "$1" >/dev/null 2>&1 }
 mem_color=$(cat "$acct_dir/Test/.lanes-color" 2>/dev/null || echo orange)
 lanes_sb_color pink

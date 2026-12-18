@@ -70,6 +70,17 @@ extension ProfileStore {
         objectWillChange.send()
     }
 
+    // Into the color's CLAUDE.md and AGENTS.md, at each lane's next
+    // session or answer.
+    func keep(_ m: Memory, of p: Profile) {
+        do {
+            try MemoryStore(lanesDir: memoryRoot, color: p.colorName).keep(m.id)
+        } catch {
+            errorMessage = "Couldn't keep that memory: \(error.localizedDescription)"
+        }
+        objectWillChange.send()
+    }
+
     func revealMemory(of p: Profile) {
         let dir = MemoryStore(lanesDir: memoryRoot, color: p.colorName).dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

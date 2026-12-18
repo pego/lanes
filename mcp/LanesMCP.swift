@@ -156,9 +156,13 @@ struct Server {
         guard lane.exists else { throw NoLane() }
         switch tool {
         case "remember":
-            let tags = (args["tags"] as? [Any] ?? []).compactMap { $0 as? String }
+            // Always tagged as the model's, first, whatever tags it sends:
+            // it stays out of CLAUDE.md and AGENTS.md until the user keeps
+            // it in the app (see MemoryHooks.modelTag).
+            let tags = [MemoryHooks.modelTag] + (args["tags"] as? [Any] ?? []).compactMap { $0 as? String }
             let m = try store.remember(args["text"] as? String ?? "", tags: tags, from: lane.label)
-            return "Saved as \(m.id). Every lane of this color can recall it."
+            return "Saved as \(m.id). Every lane of this color can recall it. It goes in the lanes' CLAUDE.md "
+                + "and AGENTS.md only once the user keeps it in Lanes' memory list."
         case "recall":
             let limit = max(1, min(Self.int(args["limit"]) ?? 8, 30))
             let found = store.recall(args["query"] as? String ?? "", limit: limit)

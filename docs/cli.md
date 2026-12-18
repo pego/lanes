@@ -272,6 +272,10 @@ Claude's chat has a memory of its own and prefers it: a plain "remember
 that…" is saved there, where the other apps can't see it. Name Lanes to save
 to the shared one: "Save to my Lanes shared memory: …".
 
+What a model saves with `remember` is tagged `model`, whatever tags it
+sends. It comes up in `recall` and in the hooks below right away, but stays
+out of `CLAUDE.md` and `AGENTS.md` until you keep it (see below).
+
 The apps read these files only when they start, so a lane that's open picks
 the change up the next time it launches, and Lanes doesn't touch its file
 until then. A server of your own that's already named `lanes` is left
@@ -299,13 +303,19 @@ decides to, or when you ask, and ChatGPT may ask you to allow it. A Work chat
 in a ChatGPT project runs in the cloud; one in a folder of this Mac is local.
 
 The hooks live in `claude-config/settings.json` and `codex-home/hooks.json`.
-Lanes also keeps the color's newest memories in a marked section of the
-lane's `CLAUDE.md` or `AGENTS.md`, which every session reads when it
-starts. The facts Lanes picks out on its own (tagged `auto`) don't go
-there, since nobody reviewed them: they come up only when a message
-matches them. Codex runs a hook only once you trust it, and Lanes never does
-that for you: run `lanes codex <name>` once and choose **Trust all and
-continue**, or review them in ChatGPT's **Settings → Hooks**.
+Codex runs a hook only once you trust it, and Lanes never does that for
+you: run `lanes codex <name>` once and choose **Trust all and continue**,
+or review them in ChatGPT's **Settings → Hooks**.
+
+Lanes also keeps the color's newest kept memories in a marked section of
+the lane's `CLAUDE.md` or `AGENTS.md`, which every session reads when it
+starts. A memory is kept once you say so: what a model saved (tagged
+`model`) or Lanes picked out on its own (tagged `auto`) may repeat a web
+page, an email or a README, and nobody has reviewed it yet. Until then it
+comes up only when a message or a `recall` matches it. To keep one, open
+the lane's drawer, **Shared memory → Show**, and click **Keep**, or take
+the tag out of its file. The section changes at each lane's next session
+or answer.
 
 These files can be links, for example into a dotfiles folder. If another
 lane, or Claude Code or Codex outside Lanes, reads the same file, Lanes
