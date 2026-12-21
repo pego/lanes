@@ -47,7 +47,7 @@ check "claude: --best picks the roomiest" cli_says "$work_cfg " claude --best
 # from this checkout), except before a subcommand. One word, with "=": the
 # option takes several values, and would swallow a prompt after it.
 print on > "$cli_home/Library/Application Support/Lanes/profiles/Work/.lanes-memory"
-check "claude: memory on passes lanes-mcp" sh -c 'HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude work -- -p hi 2>/dev/null | grep -qF -- "--mcp-config={\"mcpServers\":{\"lanes\":{\"command\":\"$1/Library/Application Support/Lanes/bin/lanes-mcp\",\"args\":[\"--lane\",\"Work\"]}}} --allowedTools=mcp__lanes__recall -p hi"' _ "$cli_home"
+check "claude: memory on passes lanes-mcp" sh -c 'HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude work -- -p hi 2>/dev/null | grep -qF -- "--mcp-config={\"mcpServers\":{\"lanes\":{\"command\":\"$1/Library/Application Support/Lanes/bin/lanes-mcp\",\"args\":[\"--lane\",\"Work\"]}}} --allowedTools=mcp__lanes__recall,mcp__lanes__sessions_search,mcp__lanes__session_get -p hi"' _ "$cli_home"
 check "claude: but not before a subcommand" cli_says "$work_cfg mcp list" claude work -- mcp list
 rm "$cli_home/Library/Application Support/Lanes/profiles/Work/.lanes-memory"
 check "claude: unknown profile fails" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude ghost' _ "$cli_home"
@@ -403,6 +403,48 @@ import_notes
 check "import: and it comes in once the folder is the lane's own" sh -c '[ -n "$1" ]' _ "$(imported "Grigio is on holiday")"
 check "import: Claude Code's files are only read" sh -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$notes_before" "$(notes_sum)"
 rm -rf "$acct_dir/Test/claude-config/projects"
+# Past sessions of the color's lanes, read from fixtures of the apps' own
+# formats (tests/fixtures/sessions, one per app version), made-up content.
+sess_fx="$PWD/tests/fixtures/sessions"
+sess_lane() {  # folder color provider memory(on|off)
+  mkdir -p "$acct_dir/$1"; print -r -- "$2" > "$acct_dir/$1/.lanes-color"
+  [[ "$3" == chatgpt ]] && print chatgpt > "$acct_dir/$1/.lanes-provider"
+  [[ "$4" == on ]] && touch "$acct_dir/$1/.lanes-memory"
+  return 0
+}
+sess_lane SessCode green claude on; sess_lane SessGpt green chatgpt on
+sess_lane SessQuiet green claude off; sess_lane SessRed red claude on
+for l in SessCode SessQuiet SessRed; do
+  mkdir -p "$acct_dir/$l/claude-config/projects/-Users-x-orion/5e1c0d2a-0000-4000-8000-000000000001/subagents"
+  cp "$sess_fx/claude-code-2.1.352.jsonl" "$acct_dir/$l/claude-config/projects/-Users-x-orion/5e1c0d2a-0000-4000-8000-000000000001.jsonl"
+done
+print -r -- '{"type":"user","isSidechain":true,"message":{"role":"user","content":"Orion subagent"}}' > "$acct_dir/SessCode/claude-config/projects/-Users-x-orion/5e1c0d2a-0000-4000-8000-000000000001/subagents/agent-1.jsonl"
+sess_home="$acct_dir/SessGpt/codex-home"
+mkdir -p "$sess_home/sessions/2026/12/18"
+sed "s#@HOME@#$sess_home#g" "$sess_fx/codex-0.178.0-state.sql" | sqlite3 "$sess_home/state_5.sqlite"
+sqlite3 "$sess_home/thread_history_1.sqlite" < "$sess_fx/codex-0.178.0-history.sql"
+cp "$sess_fx/codex-0.178.0-rollout.jsonl" "$sess_home/sessions/2026/12/18/rollout-2026-12-18T10-00-00-01a2f000-0000-7000-8000-000000000002.jsonl"
+sess_code="SessCode/5e1c0d2a-0000-4000-8000-000000000001"
+sess_vega="SessGpt/01a2f000-0000-7000-8000-000000000001"
+has() { printf '%s' "$1" | grep -qF -- "$2" }
+check "sessions: Codex finds the Claude Code session, by its title" has "$(mcp_call SessGpt sessions_search '{"query":"redis streams"}')" "id $sess_code · Claude · SessCode · Claude Code"
+check "sessions: Claude Code finds Codex's, from its database" has "$(mcp_call SessCode sessions_search '{"query":"vega invoice format"}')" "Decision: Vega gets one PDF invoice"
+check "sessions: and from a plain rollout" has "$(mcp_call SessCode sessions_search '{"query":"lyra newsletter"}')" "SessGpt/01a2f000-0000-7000-8000-000000000002"
+check "sessions: a compressed rollout by its title only" has "$(mcp_call SessCode session_get '{"id":"SessGpt/01a2f000-0000-7000-8000-000000000004"}')" "Only the title is readable: Atlas onboarding checklist"
+sess_text="$(mcp_call SessGpt session_get "{\"id\":\"$sess_code\"}")$(mcp_call SessCode session_get "{\"id\":\"$sess_vega\"}")$(mcp_call SessCode session_get '{"id":"SessGpt/01a2f000-0000-7000-8000-000000000002"}')"
+check "sessions: session_get reads both sides of the conversation" sh -c 'for s in "Agreed, we go with Redis Streams" "Noted: Redis Streams" "How should Vega" "Tuesdays at 8:00"; do printf "%s" "$1" | grep -qF "$s" || exit 1; done' _ "$sess_text"
+check "sessions: but not what the apps add, tools, thinking or subagents" sh -c '! printf "%s" "$1" | grep -E "(-text|I.ll look at the folder|Orion subagent)"' _ "$sess_text"
+check "sessions: not Codex's own threads" has "$(mcp_call SessCode session_get '{"id":"SessGpt/01a2f000-0000-7000-8000-000000000003"}')" "unknown session id"
+check "sessions: not a lane with memory off" sh -c '! printf "%s" "$1" | grep -q SessQuiet && printf "%s" "$2" | grep -q "turned on"' _ "$(mcp_call SessGpt sessions_search '{"query":"redis"}')" "$(mcp_call SessGpt sessions_search '{"query":"redis","lane":"claude:SessQuiet"}')"
+check "sessions: not another color, named or not" sh -c '! printf "%s" "$1$2" | grep -q SessRed && printf "%s" "$3" | grep -q "another Lanes color" && printf "%s" "$4" | grep -q "another Lanes color"' _ \
+  "$(mcp_call SessGpt sessions_search '{"query":"redis"}')" "$(mcp_call SessRed sessions_search '{"query":"vega"}')" \
+  "$(mcp_call SessGpt sessions_search '{"query":"redis","lane":"Claude SessRed"}')" "$(mcp_call SessGpt session_get '{"id":"SessRed/5e1c0d2a-0000-4000-8000-000000000001"}')"
+check "sessions: an id can't leave its lane" has "$(mcp_call SessGpt session_get '{"id":"SessCode/../SessRed/5e1c0d2a-0000-4000-8000-000000000001"}')" "unknown session id"
+sess_sum() { find "$acct_dir"/Sess* -type f -exec stat -f '%N %m %z' {} + | sort }
+sess_before=$(sess_sum)
+mcp_call SessGpt sessions_search '{"query":"redis vega lyra atlas"}' >/dev/null
+check "sessions: the apps' files are only read" sh -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$sess_before" "$(sess_sum)"
+rm -rf "$acct_dir"/Sess*
 check "memory: off removes it" lanes_mem off test
 check "memory: and its hooks" sh -c '! grep -q lanes-mcp "$1"' _ "$hooks_cfg"
 check "memory: and the snapshot" sh -c '! grep -q lanes-memory "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"
@@ -472,7 +514,7 @@ if [[ -d /Applications/ChatGPT.app ]]; then
   mkdir -p "${gpt_toml:h}"
   printf 'model = "x"' > "$gpt_toml"
   check "chatgpt: memory on adds an [mcp_servers.lanes] table" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on chatgpt:gpt && grep -qx "\[mcp_servers.lanes\]" "$3" && grep -qx "model = \"x\"" "$3"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
-  check "chatgpt: recall needs no approval, the other tools do" sh -c '[ "$(grep -A1 -x "\[mcp_servers.lanes.tools.recall\]" "$1" | tail -1)" = "approval_mode = \"approve\"" ] && [ "$(grep -c approval_mode "$1")" = 1 ]' _ "$gpt_toml"
+  check "chatgpt: the tools that only read need no approval, the others do" sh -c 'for t in recall sessions_search session_get; do [ "$(grep -A1 -x "\[mcp_servers.lanes.tools.$t\]" "$1" | tail -1)" = "approval_mode = \"approve\"" ] || exit 1; done; [ "$(grep -c approval_mode "$1")" = 3 ]' _ "$gpt_toml"
   check "chatgpt: memory on adds Codex hooks" sh -c 'grep -q "lanes-mcp'"'"' hook prompt" "$1"' _ "$gpt_dir/codex-home/hooks.json"
   check "chatgpt: memory off takes it out again" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory off chatgpt:gpt && ! grep -q lanes "$3" && grep -qx "model = \"x\"" "$3"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
   # ChatGPT rewrites the file as it starts: its own settings end up around and

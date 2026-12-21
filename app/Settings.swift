@@ -151,7 +151,7 @@ struct SettingsView: View {
                           "In Claude Code and Codex, and in ChatGPT's Work when it runs on this Mac: after each message the lane's own model picks out what's worth keeping. It uses a little of that lane's usage, and pauses near a limit. Claude Code's own notes come in too.")
             }
         } footer: {
-            note("What one lane's apps remember, the others of its color can recall: Claude's chat and Code tab, ChatGPT's Work, lanes claude and lanes codex. To turn it on for one lane, use the switch in its drawer. Codex asks once to trust Lanes' hooks.")
+            note("What one lane's apps remember, the others of its color can recall: Claude's chat and Code tab, ChatGPT's Work, lanes claude and lanes codex. They can also read the color's past Claude Code and Codex sessions. To turn it on for one lane, use the switch in its drawer. Codex asks once to trust Lanes' hooks.")
         }
     }
 
