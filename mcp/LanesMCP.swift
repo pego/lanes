@@ -22,7 +22,7 @@ enum LanesMCP {
         if args.contains("--version") { print(Server.version); return }
         let server = Server(lane: lane)
         // Hooks and the extractor (mcp/Hooks.swift); otherwise the server.
-        if args.count > 1, ["hook", "extract", "snapshot", "shared"].contains(args[1]) {
+        if args.count > 1, ["hook", "extract", "snapshot", "shared", "import"].contains(args[1]) {
             exit(Hooks.run(args, server: server))
         }
         while let line = readLine(strippingNewline: true) {

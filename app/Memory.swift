@@ -59,12 +59,13 @@ struct Memory: Identifiable, Equatable {
 }
 
 enum MemoryError: LocalizedError, Equatable {
-    case empty, tooLong, badID, notFound, unwritable
+    case empty, tooLong, secret, badID, notFound, unwritable
 
     var errorDescription: String? {
         switch self {
         case .empty: return "text is empty"
         case .tooLong: return "keep one memory under \(MemoryStore.maxChars) characters; split it"
+        case .secret: return "this looks like it holds a password, key or card number, which Lanes doesn't save; leave it out"
         case .badID: return "give the id that recall shows, like 20261216-101500-ab12"
         case .notFound: return "no memory with that id in this color"
         case .unwritable: return "couldn't write the memory folder"
@@ -98,6 +99,9 @@ struct MemoryStore {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw MemoryError.empty }
         guard text.count <= Self.maxChars else { throw MemoryError.tooLong }
+        // For every way in: the tool, the extractor and the import. What's
+        // saved here reaches the color's other lanes, and the other company.
+        guard !MemorySecrets.found(in: text) else { throw MemoryError.secret }
         let stamp = DateFormatter()
         stamp.locale = Locale(identifier: "en_US_POSIX")
         stamp.dateFormat = "yyyyMMdd-HHmmss"
@@ -291,6 +295,51 @@ enum MemoryHooks {
             .filter { !$0.isEmpty && $0.count <= MemoryStore.maxChars }.prefix(5))
     }
 
+    // ---- Claude Code's own notes (mcp/Import.swift) ----
+
+    // Longer notes are cut: six memories can go into one message.
+    static let noteLimit = 1000
+
+    struct Note: Equatable {
+        var text: String        // what's saved
+        var forms: Set<String>  // the ways it may already be saved
+        var hasSecret: Bool     // in the whole note, also where it's cut
+    }
+
+    // One of Claude Code's memory files: its description, the one-line
+    // summary, then the note. nil when there's nothing in it.
+    static func claudeCodeNote(_ markdown: String) -> Note? {
+        let m = Memory.parse(id: "", markdown: markdown.replacingOccurrences(of: "\r\n", with: "\n"))
+        var summary = ""
+        if markdown.hasPrefix("---"), let line = markdown.components(separatedBy: .newlines).dropFirst()
+            .prefix(while: { $0 != "---" }).first(where: { $0.hasPrefix("description:") }) {
+            summary = line.dropFirst("description:".count).trimmingCharacters(in: .whitespaces)
+            if summary.count > 1, let q = summary.first, q == "\"" || q == "'", summary.last == q {
+                summary = String(summary.dropFirst().dropLast())
+                if q == "\"" { summary = summary.replacingOccurrences(of: "\\\"", with: "\"") }
+            }
+        }
+        // [[another-note]] links to a file the other lanes don't have.
+        let body = m.text.replacingOccurrences(of: #"\[\[([^\[\]\n]+)\]\]"#, with: "$1", options: .regularExpression)
+        let parts = normalized(summary) == normalized(body) ? [body] : [summary, body].filter { !$0.isEmpty }
+        let whole = parts.joined(separator: "\n\n")
+        guard !whole.isEmpty else { return nil }
+        var text = whole
+        if text.count > noteLimit {
+            let cut = text.prefix(noteLimit - 2)
+            text = (cut.lastIndex(where: \.isWhitespace).map { String(cut[..<$0]) } ?? String(cut))
+                .trimmingCharacters(in: .whitespacesAndNewlines) + " …"
+        }
+        return Note(text: text, forms: Set([text, summary, body].map(normalized).filter { !$0.isEmpty }),
+                    hasSecret: MemorySecrets.found(in: whole))
+    }
+
+    // A text's words alone: two memories with the same ones, in the same
+    // order, are the same. Nothing looser: "60 days" isn't "30 days".
+    static func normalized(_ s: String) -> String {
+        s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     // ---- the snapshot: the color's memory in CLAUDE.md / AGENTS.md ----
 
     static let snapshotStart = "<!-- lanes-memory:start -->"
@@ -346,5 +395,82 @@ enum MemoryHooks {
             return true
         }
         return false
+    }
+}
+
+// ---- secrets ----------------------------------------------------------------
+
+// Whether a text holds something shaped like a password, a key, or a card or
+// bank account number. The extractor's prompt asks to leave those out, but a
+// model can slip; this doesn't ask. It can't know every secret (a password
+// that's a plain word passes), and prefers to let a doubtful one through
+// than to lose notes that only talk about passwords.
+enum MemorySecrets {
+    static func found(in text: String) -> Bool {
+        shapes.contains { text.range(of: $0, options: .regularExpression) != nil }
+            || named(text) || pin(text) || card(text) || iban(text)
+    }
+
+    // Keys that say what they are.
+    private static let shapes = [
+        #"-----BEGIN [A-Z ]*PRIVATE KEY"#,
+        #"(?<![A-Za-z0-9])(sk|pk|rk)[-_][A-Za-z0-9_-]{16,}"#,                     // OpenAI, Anthropic, Stripe
+        #"(?<![A-Za-z0-9])(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,})"#,
+        #"(?<![A-Za-z0-9])(AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])"#,
+        #"(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{30,}"#,
+        #"(?<![A-Za-z0-9])xox[abeprs]-[A-Za-z0-9-]{10,}"#,
+        #"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\."#,           // JWT
+        #"://[^\s/:@]+:[^\s/@]+@"#,                                             // user:password in a URL
+    ]
+
+    // "password: x", "the API key for Orion is x", "SECRET_KEY=x", where x
+    // looks like one: six characters or more with a digit or a symbol in
+    // them, and not a plain number, a date or a path.
+    private static func named(_ text: String) -> Bool {
+        let pattern = #"(?i)(?<![a-z])(?:pass(?:word|code|phrase)|passwd|pwd|api[ _-]?key|access[ _-]?key|secret|token|credentials?|credenziali|chiave)(?![a-z])"#
+            + #"[^.\n:=]{0,40}?(?:[:=]|\s(?:is|è|e'|was|era)\s)\s*["'`“«]?([^\s"'`”»]{6,})"#
+        return captures(pattern, in: text).contains { raw in
+            let v = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:)("))
+            return v.count >= 6 && v.contains { $0.isNumber || "!@#$%^&*+=?".contains($0) }
+                && v.contains { !$0.isNumber && !"-/.,:".contains($0) }
+                && !v.contains("/") && v.lowercased() != "1password"
+        }
+    }
+
+    // "PIN 4821", "CVV: 123".
+    private static func pin(_ text: String) -> Bool {
+        text.range(of: #"(?<![A-Za-z])(?:PIN|pin|Pin|CVV|cvv|CVC|cvc|OTP|otp|PUK|puk)(?![A-Za-z])[^.\n0-9]{0,30}(?<![0-9])[0-9]{3,8}(?![0-9])"#,
+                   options: .regularExpression) != nil
+    }
+
+    // 13 to 19 digits, alone or in groups, with a card's check digit.
+    private static func card(_ text: String) -> Bool {
+        captures(#"(?<![0-9A-Za-z-])((?:[0-9][ -]?){12,18}[0-9])(?![0-9A-Za-z-])"#, in: text).contains { raw in
+            let digits = raw.compactMap(\.wholeNumberValue)
+            guard let first = digits.first, (2...6).contains(first) else { return false }
+            return digits.reversed().enumerated().reduce(0) { sum, d in
+                let n = d.offset % 2 == 1 ? d.element * 2 : d.element
+                return sum + (n > 9 ? n - 9 : n)
+            } % 10 == 0
+        }
+    }
+
+    // An IBAN, checked by its own remainder.
+    private static func iban(_ text: String) -> Bool {
+        captures(#"(?<![A-Za-z0-9])([A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?)(?![A-Za-z0-9])"#, in: text).contains { raw in
+            let s = raw.filter { $0 != " " }
+            guard (15...34).contains(s.count) else { return false }
+            return (s.dropFirst(4) + s.prefix(4)).reduce(0) { r, c in
+                let v = Int(String(c), radix: 36) ?? 0
+                return (r * (v > 9 ? 100 : 10) + v) % 97
+            } == 1
+        }
+    }
+
+    private static func captures(_ pattern: String, in text: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+            Range($0.range(at: 1), in: text).map { String(text[$0]) }
+        }
     }
 }

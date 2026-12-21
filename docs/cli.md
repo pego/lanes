@@ -292,10 +292,25 @@ hooks, so the memory works without the model deciding to use it:
   tagged `auto`. A Claude lane asks Claude (Haiku) and a ChatGPT lane asks
   Codex: a conversation never goes to the other company. It uses a little
   of that lane's usage, and pauses when the lane has used 90% of a limit.
-  It's told to leave out passwords, keys and other secrets, but it's a
-  model: check the list if you paste some. Turn it off with
+  It's told to leave out passwords, keys and other secrets. Turn it off with
   **Settings → Memory → Save facts on their own**, or
   `lanes memory extractor off`.
+
+Claude Code also keeps notes of its own, per project, in
+`claude-config/projects/*/memory/`. Lanes brings them into the shared memory
+at launch and after each answer, so the color's other lanes can recall them:
+the summary and the note, cut at 1,000 characters, from `Claude Code ·
+<name>`. It only reads Claude Code's files. When a note changes or goes away,
+its memory follows, unless you kept or edited it; one you delete in Lanes
+comes back only if the note changes. A note goes to the color the lane has
+when Lanes first sees it. Notes in a folder the lane shares with another one,
+or with Claude Code outside Lanes, aren't brought in. `lanes memory extractor
+off` stops this too.
+
+Lanes doesn't save a memory that holds something shaped like a password, a
+key, or a card or bank account number, whoever saves it. It can't recognize
+every secret, a password that's a plain word for example, so check the list
+if you paste some.
 
 Claude's chat, and ChatGPT's Work in chats that run in the cloud, don't run
 the hooks. There the model looks and saves with the server's tools when it
