@@ -252,8 +252,9 @@ lanes memory new-lanes on    # lanes created from now on start with it
 lanes memory extractor off   # stop saving facts on its own; the models still can
 ```
 
-It's an MCP server, `lanes-mcp`, with three tools: `remember`, `recall` and
-`forget`. Lanes installs it in `~/Library/Application Support/Lanes/bin` and
+It's an MCP server, `lanes-mcp`, with five tools: `remember`, `recall` and
+`forget` for the memory, `sessions_search` and `session_get` for past
+sessions (below). Lanes installs it in `~/Library/Application Support/Lanes/bin` and
 adds it to one file per lane, keeping a copy of the file beside it as
 `<file>.lanes-backup` the first time:
 
@@ -264,9 +265,10 @@ adds it to one file per lane, keeping a copy of the file beside it as
 - **ChatGPT:** `codex-home/config.toml`, read by Work and by `lanes codex`.
   ChatGPT's chat has no local MCP servers; it hands off to Work.
 
-In the terminal, `recall` runs without asking, so it also works in
-`lanes claude work -- -p "…"` and `lanes codex work -- exec "…"`, where
-nobody can approve it. `remember` and `forget` still ask there.
+In the terminal, `recall` and the two sessions tools run without asking,
+so they also work in `lanes claude work -- -p "…"` and
+`lanes codex work -- exec "…"`, where nobody can approve them. They only
+read. `remember` and `forget` still ask there.
 
 Claude's chat has a memory of its own and prefers it: a plain "remember
 that…" is saved there, where the other apps can't see it. Name Lanes to save
@@ -311,6 +313,19 @@ Lanes doesn't save a memory that holds something shaped like a password, a
 key, or a card or bank account number, whoever saves it. It can't recognize
 every secret, a password that's a plain word for example, so check the list
 if you paste some.
+
+The models can also read your past sessions in the color's lanes: ask
+"what did we decide on the queue in the Claude session yesterday?" from a
+ChatGPT lane, or the other way round. `sessions_search` finds them by
+keywords and `session_get` reads one, keeping the start and the end of a
+long one. That's Claude Code's sessions (the terminal and Claude's Code
+tab) and Codex's (the terminal and ChatGPT's Work, in chats that run on this
+Mac): only your messages and the answers, without tool output or what the
+apps add on their own. Chats aren't on this Mac, so they're not included.
+Codex may keep an old session compressed, and then only its title can be
+read. Lanes only reads these files, and only in lanes of the same color
+with the shared memory on: a lane with it off shares nothing, and another
+color is refused.
 
 Claude's chat, and ChatGPT's Work in chats that run in the cloud, don't run
 the hooks. There the model looks and saves with the server's tools when it

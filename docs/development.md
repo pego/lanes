@@ -41,6 +41,8 @@ app/Shared.swift      compiled into both app and widget: colors, limits, usage s
 app/Widget.swift      the WidgetKit extension
 mcp/LanesMCP.swift    lanes-mcp, the shared memory's MCP server, built with app/Memory.swift
 mcp/Hooks.swift       lanes-mcp's hooks for Claude Code and Codex: context, extractor, snapshot
+mcp/Import.swift      lanes-mcp: Claude Code's own notes, brought into the shared memory
+mcp/Sessions.swift    lanes-mcp: past Claude Code and Codex sessions of the color's lanes
 scripts/              release build, tests, releases, changelog, website, screenshots, the app icon
 CHANGELOG.md          release notes for GitHub, the website and What's New
 ```

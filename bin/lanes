@@ -1479,14 +1479,15 @@ cmd_claude() {
   # writing it into claude-config would show it twice in the Code tab. Not
   # before a subcommand, which takes its own options. With "=": the option
   # takes several values, and would read a prompt after it as another one.
-  # recall is allowed up front: `-p` runs can't ask, and it only reads this
-  # color's notes. remember and forget still ask.
+  # recall and the sessions tools are allowed up front: `-p` runs can't ask,
+  # and they only read this color's notes and sessions. remember and forget
+  # still ask.
   local tool
   memory_snapshot "$data_dir"
   # Never for the memory's own extractor, which runs without MCP servers.
   if [[ -f "$data_dir/$MEMORY_MARK" && -z "${LANES_MEMORY_EXTRACTOR:-}" ]] && tool=$(ensure_mcp_tool) &&
      ! (( ${${(s: :)CLAUDE_SUBCOMMANDS}[(Ie)${1:-}]} )); then
-    set -- "--mcp-config=$(memory_mcp_json "$tool" "${data_dir:t}")" --allowedTools=mcp__lanes__recall "$@"
+    set -- "--mcp-config=$(memory_mcp_json "$tool" "${data_dir:t}")" --allowedTools=$MEMORY_READ_TOOLS "$@"
   fi
   exec env "$(provider_value claude config_env)=$cfg" "$cli" "$@"
 }
@@ -1666,6 +1667,9 @@ MCP_NAME=lanes-mcp
 MCP_TOOL="$DATA_DIR/bin/$MCP_NAME"
 MEMORY_DIR="$DATA_DIR/memory"
 MEMORY_MARK=".lanes-memory"
+# The lanes-mcp tools that only read, allowed without asking where nobody
+# can be asked (`lanes claude -- -p`, `lanes codex -- exec`).
+MEMORY_READ_TOOLS="mcp__lanes__recall,mcp__lanes__sessions_search,mcp__lanes__session_get"
 # Present: every lane created from now on starts with the memory on.
 MEMORY_NEW_LANES="$DATA_DIR/.memory-new-lanes"
 # Present: the Stop hook doesn't start the extractor.
@@ -1811,9 +1815,12 @@ memory_config_toml() {
       print -r -- "command = $(toml_string "$tool")"
       print -r -- "args = [\"--lane\", $(toml_string "$lane")]"
       # `codex exec` can't ask, and refuses a call that needs approval.
-      # recall only reads; remember and forget still ask.
-      print -r -- "[mcp_servers.lanes.tools.recall]"
-      print -r -- 'approval_mode = "approve"'
+      # recall and the sessions tools only read; remember and forget still ask.
+      local t
+      for t in recall sessions_search session_get; do
+        print -r -- "[mcp_servers.lanes.tools.$t]"
+        print -r -- 'approval_mode = "approve"'
+      done
     fi
   } > "$tmp" 2>/dev/null && mv -f "$tmp" "$file" 2>/dev/null || { rm -f "$tmp"; print -- failed; return 0 }
   [[ "$mode" == on ]] && print -- added || print -- removed
